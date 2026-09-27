@@ -75,6 +75,16 @@ mobile/android/
 # Agent / AI internal files
 .claude/
 .agents/
+.agent/
+.gemini/
+.gsd/
+adapters/
+brain/
+GSD-STYLE.md
+PROJECT_RULES.md
+VERSION
+model_capabilities.yaml
+scripts/
 AGENTS.md
 CLAUDE.md
 AppFlow.md

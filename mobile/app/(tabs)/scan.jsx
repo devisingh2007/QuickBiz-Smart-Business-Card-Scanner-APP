@@ -71,7 +71,8 @@ export default function ScanScreen() {
     if (!cameraRef.current) return;
     try {
       const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.85,
+        quality: 0.90,
+        exif: true,
         skipProcessing: false
       });
       if (photo?.uri) {

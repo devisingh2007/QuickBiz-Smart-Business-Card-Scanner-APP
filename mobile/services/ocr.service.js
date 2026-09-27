@@ -28,14 +28,15 @@ export const processCardImage = async imageUri => {
     throw new Error('OCR_NO_TEXT');
   }
 
-  // Extract text lines from recognition blocks
+  // Extract text lines from recognition blocks, preserving spatial bounding boxes
   const lines = [];
   for (const block of recognition.blocks ?? []) {
     for (const line of block.lines ?? []) {
       if (line.text?.trim()) {
         lines.push({
           text: line.text.trim(),
-          confidence: 1
+          confidence: line.confidence ?? 1,
+          boundingBox: line.boundingBox ?? block.boundingBox ?? null
         });
       }
     }
@@ -45,7 +46,8 @@ export const processCardImage = async imageUri => {
     lines,
     blocks: (recognition.blocks ?? []).map(b => ({
       text: b.text,
-      confidence: 1
+      confidence: b.confidence ?? 1,
+      boundingBox: b.boundingBox ?? null
     })),
     confidence: 1
   });
