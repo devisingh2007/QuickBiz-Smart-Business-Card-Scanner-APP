@@ -72,28 +72,3 @@ mobile/android/
 *.sln
 *.sw?
 
-# Agent / AI internal files
-.claude/
-.agents/
-.agent/
-.gemini/
-.gsd/
-adapters/
-brain/
-GSD-STYLE.md
-PROJECT_RULES.md
-VERSION
-model_capabilities.yaml
-scripts/
-AGENTS.md
-CLAUDE.md
-AppFlow.md
-Implementation_Plan.md
-Technical_Design.md
-UX_DesignBrief.md
-PRD.md
-
-# Reports & Documentation generated locally
-*REPORT.md
-!UI_REDESIGN_IMPLEMENTATION_REPORT.md
-DESIGN-mistral.ai.md
