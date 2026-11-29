@@ -5,9 +5,11 @@ import { BorderRadius, Palette, Typography, } from '@/constants/theme';
 import { useDefaultCategory, } from '@/hooks/use-default-category';
 import { useTheme, } from '@/hooks/use-theme';
 import { apiService, } from '@/services/api.service';
+import { getSummary, } from '@/services/analytics.service';
 import { contactStore, } from '@/services/contact.store';
+import { formatReminderDate, getUpcomingReminders, isReminderOverdue, } from '@/utils/reminder';
 import { useFocusEffect, useRouter, } from 'expo-router';
-import React, { useCallback, useState, } from 'react';
+import React, { useCallback, useMemo, useState, } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View, } from 'react-native';
 import { SafeAreaView, } from 'react-native-safe-area-context';
 export default function HomeScreen() {
@@ -49,6 +51,8 @@ export default function HomeScreen() {
     setRefreshing(false);
   };
   const recentContacts = contacts.slice(0, 5);
+  const upcomingReminders = getUpcomingReminders(contacts, 3);
+  const insightsSummary = useMemo(() => getSummary(contacts), [contacts]);
   return <SafeAreaView style={[styles.safeArea, {
     backgroundColor: colors.background
   }]} edges={['top', 'left', 'right']}>
@@ -96,15 +100,118 @@ export default function HomeScreen() {
           lightning-fast on-device optical character recognition.
         </Text>
 
-        {/* Primary Action Button */}
-        <TouchableOpacity style={styles.primaryScanButton} onPress={() => router.push('/(tabs)/scan')} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Scan business card">
-          <IconSymbol name="camera.fill" size={18} color="#FFFFFF" />
-          <Text style={styles.primaryScanButtonText}>Scan Business Card</Text>
-        </TouchableOpacity>
+        {/* Primary Action Buttons */}
+        <View style={styles.heroActionsRow}>
+          <TouchableOpacity style={[styles.primaryScanButton, {
+          flex: 1.3
+        }]} onPress={() => router.push('/(tabs)/scan')} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Scan business card">
+            <IconSymbol name="camera.fill" size={18} color="#FFFFFF" />
+            <Text style={styles.primaryScanButtonText}>Scan Card</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={[styles.myCardHeroBtn, {
+          backgroundColor: colors.card,
+          borderColor: isDark ? colors.border : Palette.beigeDeep
+        }]} onPress={() => router.push('/my-card')} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Open My Digital Card">
+            <IconSymbol name="qrcode.viewfinder" size={18} color={Palette.primary} />
+            <Text style={[styles.myCardHeroBtnText, {
+            color: colors.textPrimary
+          }]}>My Card</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* 3. Hero Sunset Divider */}
       <SunsetStripe height={3} style={styles.sunsetDivider} />
+
+      {/* 3a. On-Device Insights Card */}
+      <View style={styles.recentsSection}>
+        <TouchableOpacity activeOpacity={0.8} onPress={() => router.push('/analytics')} style={[styles.insightsCard, {
+        backgroundColor: colors.card,
+        borderColor: colors.cardBorder
+      }]} accessibilityRole="button" accessibilityLabel="Open directory insights">
+          <View style={[styles.insightsIconWrap, {
+          backgroundColor: isDark ? colors.surface : Palette.cream
+        }]}>
+            <IconSymbol name="chart.line.uptrend.xyaxis" size={18} color={Palette.primary} />
+          </View>
+          <View style={styles.insightsTextCol}>
+            <Text style={[styles.insightsTitle, {
+            color: colors.textPrimary
+          }]}>Insights</Text>
+            <Text style={[styles.insightsSubtitle, {
+            color: colors.textSecondary
+          }]}>
+              {insightsSummary.addedThisWeek} {insightsSummary.addedThisWeek === 1 ? 'card' : 'cards'} this week · {insightsSummary.averageQualityScore}% avg quality
+            </Text>
+          </View>
+          <Text style={styles.insightsLinkText}>View</Text>
+          <IconSymbol name="chevron.right" size={14} color={Palette.primary} />
+        </TouchableOpacity>
+      </View>
+
+      {/* 3b. Upcoming Follow-ups Section */}
+      {upcomingReminders.length > 0 && <View style={styles.recentsSection}>
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionTitle, {
+            color: colors.textPrimary
+          }]}>Upcoming follow-ups</Text>
+            <Text style={[styles.totalCountText, {
+            color: colors.textTertiary
+          }]}>{upcomingReminders.length} Scheduled</Text>
+          </View>
+
+          <View style={[styles.contactsCard, {
+          backgroundColor: colors.card,
+          borderColor: colors.cardBorder
+        }]}>
+            {upcomingReminders.map((contact, index) => {
+            const overdue = isReminderOverdue(contact.reminderAt);
+            return <TouchableOpacity key={contact.id || index.toString()} activeOpacity={0.7} style={[styles.reminderItemRow, index < upcomingReminders.length - 1 && {
+              borderBottomWidth: StyleSheet.hairlineWidth,
+              borderBottomColor: colors.borderSoft
+            }]} onPress={() => router.push({
+              pathname: '/contact-details',
+              params: {
+                id: contact.id
+              }
+            })}>
+                  <View style={[styles.reminderIconWrap, {
+                backgroundColor: isDark ? colors.surface : Palette.cream
+              }]}>
+                    <IconSymbol name={overdue ? 'bell.badge.fill' : 'bell.fill'} size={16} color={Palette.primary} />
+                  </View>
+                  <View style={styles.reminderItemContent}>
+                    <View style={styles.reminderItemHeader}>
+                      <Text style={[styles.reminderContactName, {
+                    color: colors.textPrimary
+                  }]} numberOfLines={1}>
+                        {contact.name || 'Unnamed Contact'}
+                      </Text>
+                      {overdue ? <View style={styles.overduePill}>
+                          <Text style={styles.overduePillText}>Overdue</Text>
+                        </View> : null}
+                    </View>
+                    <Text style={[styles.reminderDateLabel, {
+                  color: overdue ? Palette.error : Palette.primary
+                }]} numberOfLines={1}>
+                      {formatReminderDate(contact.reminderAt)}
+                    </Text>
+                    {contact.reminderNote ? <Text style={[styles.reminderSnippet, {
+                  color: colors.textSecondary
+                }]} numberOfLines={1}>
+                        {contact.reminderNote}
+                      </Text> : contact.company ? <Text style={[styles.reminderSnippet, {
+                  color: colors.textSecondary
+                }]} numberOfLines={1}>
+                        {contact.company}
+                      </Text> : null}
+                  </View>
+                  <IconSymbol name="chevron.right" size={14} color={colors.textTertiary} />
+                </TouchableOpacity>;
+          })}
+          </View>
+        </View>}
 
       {/* 4. Recent Contacts Section */}
       <View style={styles.recentsSection}>
@@ -270,8 +377,12 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginBottom: 20
   },
+  heroActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
   primaryScanButton: {
-    width: '100%',
     height: 48,
     borderRadius: 8,
     backgroundColor: Palette.primary,
@@ -287,6 +398,21 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 4,
     elevation: 2
+  },
+  myCardHeroBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: 8,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7
+  },
+  myCardHeroBtnText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 15,
+    fontWeight: '600'
   },
   primaryScanButtonText: {
     fontFamily: Typography.fontFamily.sans,
@@ -432,5 +558,91 @@ const styles = StyleSheet.create({
   trustText: {
     fontFamily: Typography.fontFamily.sans,
     fontSize: 11
+  },
+  insightsCard: {
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+  insightsIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  insightsTextCol: {
+    flex: 1
+  },
+  insightsTitle: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 14.5,
+    fontWeight: '700'
+  },
+  insightsSubtitle: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12.5,
+    marginTop: 2
+  },
+  insightsLinkText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 13,
+    fontWeight: '600',
+    color: Palette.primary
+  },
+  reminderItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    gap: 12
+  },
+  reminderIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  reminderItemContent: {
+    flex: 1
+  },
+  reminderItemHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  reminderContactName: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 14,
+    fontWeight: '600',
+    flexShrink: 1
+  },
+  overduePill: {
+    backgroundColor: 'rgba(220, 38, 38, 0.14)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.full
+  },
+  overduePillText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 10,
+    fontWeight: '700',
+    color: Palette.error
+  },
+  reminderDateLabel: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2
+  },
+  reminderSnippet: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    marginTop: 2
   }
 });

@@ -246,6 +246,58 @@ export default function SettingsScreen() {
           backgroundColor: colors.card,
           borderColor: colors.cardBorder
         }]}>
+          {/* Row 0: My Digital Card */}
+          <TouchableOpacity style={styles.groupRow} activeOpacity={0.7} onPress={() => router.push('/my-card')} accessibilityRole="button" accessibilityLabel="Open My Digital Card">
+            <View style={styles.rowLeft}>
+              <View style={[styles.rowIconContainer, {
+                backgroundColor: isDark ? colors.surface : '#FFF8E0'
+              }]}>
+                <IconSymbol name="person.text.rectangle" size={17} color={Palette.primary} />
+              </View>
+              <View style={styles.rowTextContainer}>
+                <Text style={[styles.rowTitle, {
+                  color: colors.textPrimary
+                }]}>My Digital Card</Text>
+                <Text style={[styles.rowSubtitle, {
+                  color: colors.textSecondary
+                }]}>
+                  Personal QR card, privacy toggles &amp; offline sharing
+                </Text>
+              </View>
+            </View>
+            <IconSymbol name="chevron.right" size={15} color={colors.textMuted} />
+          </TouchableOpacity>
+
+          <View style={[styles.rowDivider, {
+            backgroundColor: colors.borderSoft
+          }]} />
+
+          {/* Row 0b: Insights & Analytics */}
+          <TouchableOpacity style={styles.groupRow} activeOpacity={0.7} onPress={() => router.push('/analytics')} accessibilityRole="button" accessibilityLabel="Open Directory Insights">
+            <View style={styles.rowLeft}>
+              <View style={[styles.rowIconContainer, {
+                backgroundColor: isDark ? colors.surface : '#F7F7F8'
+              }]}>
+                <IconSymbol name="chart.line.uptrend.xyaxis" size={17} color={Palette.primary} />
+              </View>
+              <View style={styles.rowTextContainer}>
+                <Text style={[styles.rowTitle, {
+                  color: colors.textPrimary
+                }]}>Directory Insights</Text>
+                <Text style={[styles.rowSubtitle, {
+                  color: colors.textSecondary
+                }]}>
+                  On-device weekly scans, categories &amp; quality trends
+                </Text>
+              </View>
+            </View>
+            <IconSymbol name="chevron.right" size={15} color={colors.textMuted} />
+          </TouchableOpacity>
+
+          <View style={[styles.rowDivider, {
+            backgroundColor: colors.borderSoft
+          }]} />
+
           {/* Row 1: Appearance (Theme) */}
           <TouchableOpacity style={styles.groupRow} activeOpacity={0.7} onPress={() => setIsThemeModalVisible(true)} accessibilityRole="button" accessibilityLabel="Change theme appearance">
             <View style={styles.rowLeft}>
