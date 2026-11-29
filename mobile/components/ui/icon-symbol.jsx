@@ -52,7 +52,30 @@ const MAPPING = {
   'exclamationmark.triangle.fill': 'warning',
   'location.fill': 'location-on',
   'moon.fill': 'dark-mode',
-  'sun.max.fill': 'light-mode'
+  'sun.max.fill': 'light-mode',
+  'calendar': 'event',
+  'note.text': 'notes',
+  'star.fill': 'star',
+  'star': 'star-border',
+  'arrow.up.arrow.down': 'sort',
+  'square.and.arrow.up': 'share',
+  'doc.text': 'description',
+  'message.fill': 'chat',
+  'person.crop.circle': 'account-circle',
+  'qrcode': 'qr-code',
+  'qrcode.viewfinder': 'qr-code-scanner',
+  'bell.fill': 'notifications',
+  'bell.badge.fill': 'notifications-active',
+  'bell.slash.fill': 'notifications-off',
+  'clock.fill': 'schedule',
+  'checkmark.square.fill': 'check-box',
+  'square': 'check-box-outline-blank',
+  'checklist': 'select-all',
+  'eye': 'visibility',
+  'eye.slash': 'visibility-off',
+  'person.text.rectangle': 'badge',
+  'chart.bar.fill': 'bar-chart',
+  'chart.line.uptrend.xyaxis': 'insights'
 };
 
 /**
