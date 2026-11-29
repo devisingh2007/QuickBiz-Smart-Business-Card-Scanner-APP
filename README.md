@@ -53,12 +53,19 @@ QuickBiz combines on-device machine learning with structured parsing and cloud s
   - Physical / Office Address (street, building, PIN/ZIP code detection)
   - Websites & Portfolio URLs (domain normalization)
 - 📊 **Quality Score Badge**: Visual 0–100% extraction quality score highlighting completeness.
+- 🪪 **My Digital Card with QR Code**: Build your own offline-ready digital business card with custom accent themes, per-field QR sharing toggles (`officeAddress` and `note` default off), compact vCard 3.0 QR payload warnings (>600 / >1200 chars), bright full-screen wake-locked QR mode, cloud last-write-wins sync (`GET`/`PUT /api/auth/profile-card`), and image/vCard/text sharing.
+- 📈 **On-Device Directory Insights & Analytics**: Local-only SVG charts for weekly scans (`8w` / `12w` / `26w`), week-over-week growth deltas, category/source breakdowns, top companies, top events (`metAt`), activity streaks, and data-quality drill-downs into Contacts.
+- 📷 **QR Code & Digital Card Scanner**: Toggle QR mode on the live camera viewfinder to parse vCard 2.1/3.0/4.0, MECARD, and plain URL/email/phone QR codes with haptic feedback.
+- 🖼️ **On-Device Card Thumbnails**: Optionally save compressed card photo thumbnails (max 800px, JPEG 0.7) locally under `cardImages/` without uploading images to the server, with full-screen zoom, replace/remove controls, orphan cleanup, and storage telemetry.
+- 🔔 **Follow-Up Reminders**: Schedule local follow-up notifications (`Tomorrow 9am`, `In 3 days`, `Next week`, or custom date/time picker) synced cleanly with `Home > Upcoming follow-ups` and notification deep linking.
+- ✅ **Bulk Select Actions**: Long-press contacts to multi-select for batched deletion (`POST /api/contacts/bulk-delete`), bulk category updates, and bulk CSV/vCard export while keeping search/filters intact.
+- 📝 **Notes, Favorites, Custom Tags & Export**: Record `notes`, `metAt`, and `metDate`, favorite contacts, filter by up to 10 lowercase tags, sort contacts, auto-suggest categories, open WhatsApp/LinkedIn quick actions, and export `.vcf` / `.csv`.
 - 👥 **Category Grouping**: Tag contacts as `Client`, `Recruiter`, `Investor`, `Developer`, `Business Partner`, `Customer`, `Friend`, or `Other`.
-- 🔍 **Instant Text Search**: Live search across contact names, companies, designations, emails, and phone numbers.
+- 🔍 **Instant Text Search**: Live search across contact names, companies, designations, emails, phone numbers, notes, `metAt`, and tags.
 - 📱 **Native Phone Contacts Integration**: Export scanned contacts directly into the device's native address book with one tap (`expo-contacts`).
 - 🛡️ **Duplicate Collision Warning**: Server-side and client-side duplicate detection flagging matching emails or phones with an optional "Force Save / Overwrite" bypass.
 - 🔄 **Offline-First Synchronization**: Fully functional without internet connection. Queues pending creates, updates, and deletes, syncing automatically upon network restoration.
-- 🔐 **Secure JWT Authentication**: User accounts with encrypted passwords (`bcryptjs`), stateless JWT session management, and strict user data isolation.
+- 🔐 **Secure JWT Auth & Password Reset**: User accounts with `bcryptjs` password hashing, `tokenVersion` session invalidation, rate-limited 6-digit email reset codes (with Nodemailer SMTP or non-production console fallback), and strict user data isolation.
 
 ---
 
@@ -259,6 +266,14 @@ PORT=5000
 MONGODB_URI=mongodb+srv://<user>:<password>@cluster.mongodb.net/quickbiz
 JWT_SECRET=your-strong-random-secret
 CORS_ORIGIN=http://localhost:8081
+
+# Optional SMTP settings for 6-digit password reset emails
+# (Omitted in non-production -> reset codes log to the server console)
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASS=
+MAIL_FROM=QuickBiz <no-reply@quickbiz.app>
 ```
 
 Create a `.env` file in the `mobile/` directory (see `mobile/.env.example`):
@@ -283,6 +298,9 @@ npm --prefix server run build -- --noEmit
 # Mobile ESLint check
 npm --prefix mobile run lint
 
+# Feature unit tests (Export, Category Suggestion, QR Parser, Reminders, Bulk Store, Password Reset)
+node --test scripts/test_features.js
+
 # OCR Parser Benchmark (requires 105/105)
 node scripts/benchmark_ocr_parser.js
 ```
@@ -292,8 +310,8 @@ node scripts/benchmark_ocr_parser.js
 ## 📱 Running the App
 
 ### Expo Go vs. Expo Development Build
-- **Expo Go**: Ideal for rapid UI design and testing tab navigation. Because `expo-mlkit-ocr` uses native C++/Java Google ML Kit binaries, OCR in Expo Go falls back to demo mode.
-- **Expo Development Build (Recommended)**: Compiles the full native binary with Google ML Kit OCR and hardware camera acceleration.
+- **Expo Go**: Ideal only for basic UI layout preview. Native modules (`expo-mlkit-ocr`, `expo-notifications`, custom camera/barcode capabilities) require compiling a development build and will not operate natively in Expo Go.
+- **Expo Development Build (Required for Full Features)**: Compiles native binaries including Google ML Kit OCR, camera/QR scanner, image manipulator, and local follow-up notifications (`npx expo run:android` or EAS dev client).
 
 ### Run on Android (Development Build)
 ```bash
@@ -318,11 +336,13 @@ npm --prefix mobile run start
 ## 🛡️ Security & Privacy
 
 1. **On-Device Data Processing**: Physical business card photos are processed locally on the phone using Google ML Kit. Images are never uploaded to unverified third-party cloud OCR providers.
-2. **Strong Password Encryption**: Passwords are salted and hashed using `bcryptjs` with 10 rounds before touching MongoDB.
-3. **Stateless JWT Tokens**: Authenticated sessions use cryptographically-signed JWTs stored in hardware-encrypted device storage (`expo-secure-store`).
-4. **Strict Tenant Isolation**: All database operations query `{ userId }` matching the verified token payload, preventing horizontal privilege escalation.
-5. **Anti-Brute Force Protection**: Express rate limiting restricts repeated login and registration requests to prevent credential stuffing.
-6. **Input Sanitization**: Request parameters and payloads are validated with strict regular expressions and whitelist rules.
+2. **On-Device Analytics Only**: All weekly scan charts, category breakdowns, streaks, and quality insights are computed locally from the on-device contact store with zero third-party analytics SDKs or telemetry leaving the device.
+3. **Selective Digital Card QR Sharing**: Your My Digital Card QR payload only encodes fields whose per-field `Include in QR` toggle is enabled (with `officeAddress` and `note` disabled by default).
+4. **Strong Password Encryption**: Passwords are salted and hashed using `bcryptjs` with 10 rounds before touching MongoDB.
+5. **Stateless JWT Tokens**: Authenticated sessions use cryptographically-signed JWTs stored in hardware-encrypted device storage (`expo-secure-store`).
+6. **Strict Tenant Isolation**: All database operations query `{ userId }` matching the verified token payload, preventing horizontal privilege escalation.
+7. **Anti-Brute Force Protection**: Express rate limiting restricts repeated login and registration requests to prevent credential stuffing.
+8. **Input Sanitization**: Request parameters and payloads are validated with strict regular expressions and whitelist rules.
 
 ---
 
@@ -370,10 +390,10 @@ Warm Cream Canvas (#FFF8E0) ── Sunset Orange (#FA520F) ── Ink (#1F1F1F) 
 
 ## 🔮 Future Roadmap
 
-- [ ] **vCard & CSV Export**: Bulk export of contacts into `.vcf` and `.csv` spreadsheets.
-- [ ] **QR Code Scanning**: Instant extraction of digital vCard QR codes on modern business cards.
+- [x] **vCard & CSV Export**: Bulk export of contacts into `.vcf` and `.csv` spreadsheets.
+- [x] **QR Code Scanning**: Instant extraction of digital vCard / MECARD QR codes on business cards.
 - [ ] **Multi-Language OCR**: Latin, Devanagari, Japanese, and Chinese character recognition models.
-- [ ] **Contact Notes & Tags**: Custom user tags and meeting voice-memo attachments.
+- [x] **Contact Notes & Tags**: Meeting notes, "Met at" event context, custom tags, and follow-up reminders.
 - [ ] **NFC Card Sharing**: Tap-to-share digital profile between two QuickBiz devices.
 
 ---
