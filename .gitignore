@@ -22,10 +22,15 @@ coverage/
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
+*.apk
+*.aab
 *.p8
 *.p12
 *.key
 *.mobileprovision
+android/app/build/
+mobile/android/app/build/
 
 # Metro
 .metro-health-check*
@@ -34,9 +39,12 @@ coverage/
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+logs/
+*.log
 
 # OS / System
 .DS_Store
+Thumbs.db
 desktop.ini
 *.pem
 
