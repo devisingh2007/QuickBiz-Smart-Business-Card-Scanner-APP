@@ -253,6 +253,15 @@ class ApiService {
       headers: this.getHeaders()
     });
   }
+  async bulkDeleteContacts(ids) {
+    return this.request(`${BASE_URL}/contacts/bulk-delete`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        ids
+      })
+    });
+  }
   async deleteAccount() {
     return this.request(`${BASE_URL}/auth/account`, {
       method: 'DELETE',

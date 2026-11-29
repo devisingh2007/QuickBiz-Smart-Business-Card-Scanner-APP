@@ -270,5 +270,26 @@ export const validateObjectId = (req: Request, res: Response, next: NextFunction
     res.status(400).json({ success: false, message: 'Invalid contact ID format.' });
     return;
   }
+
+  next();
+};
+
+export const validateBulkDeletePayload = (req: Request, res: Response, next: NextFunction): void => {
+  const { ids } = req.body;
+  if (!Array.isArray(ids) || ids.length === 0) {
+    res.status(400).json({ success: false, message: 'ids must be a non-empty array.' });
+    return;
+  }
+  if (ids.length > 100) {
+    res.status(400).json({ success: false, message: 'Cannot delete more than 100 contacts per request.' });
+    return;
+  }
+  for (let i = 0; i < ids.length; i++) {
+    if (typeof ids[i] !== 'string' || !mongoose.isValidObjectId(ids[i])) {
+      res.status(400).json({ success: false, message: `Invalid contact ID at index ${i}.` });
+      return;
+    }
+  }
+
   next();
 };

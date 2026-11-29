@@ -143,3 +143,29 @@ export const deleteContact = async (req: AuthenticatedRequest, res: Response): P
     });
   }
 };
+
+// Bulk delete contacts
+export const bulkDeleteContacts = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ success: false, message: 'Unauthorized' });
+      return;
+    }
+
+    const { ids } = req.body;
+    const { deletedCount } = await ContactService.bulkDelete(userId, ids);
+
+    res.status(200).json({
+      success: true,
+      message: `${deletedCount} contact(s) deleted successfully`,
+      deletedCount,
+    });
+  } catch (error: any) {
+    const statusCode = error.statusCode || 500;
+    res.status(statusCode).json({
+      success: false,
+      message: error.message || 'Internal Server Error',
+    });
+  }
+};

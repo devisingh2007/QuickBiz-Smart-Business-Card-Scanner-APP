@@ -8,19 +8,27 @@ import { IconSymbol, } from './icon-symbol';
 export function ContactRow({
   contact,
   onPress,
+  onLongPress,
+  selectionMode = false,
+  selected = false,
   showDivider = true,
   style
 }) {
   const {
-    colors
+    colors,
+    isDark
   } = useTheme();
   const primaryPhone = contact.phones && contact.phones.length > 0 ? contact.phones[0].value : contact.phone;
   const subtitleParts = [contact.designation, contact.company].filter(Boolean);
   const subtitle = subtitleParts.join(' · ');
-  return <TouchableOpacity activeOpacity={0.7} onPress={onPress} style={[styles.container, {
-    backgroundColor: colors.surface
+  const selectedBg = isDark ? 'rgba(250, 82, 15, 0.14)' : '#FFF7ED';
+  return <TouchableOpacity activeOpacity={0.7} onPress={onPress} onLongPress={onLongPress} delayLongPress={300} style={[styles.container, {
+    backgroundColor: selectionMode && selected ? selectedBg : colors.surface
   }, style]}>
       <View style={styles.innerRow}>
+        {selectionMode ? <View style={styles.checkboxWrap}>
+            <IconSymbol name={selected ? 'checkmark.square.fill' : 'square'} size={22} color={selected ? Palette.primary : colors.textMuted} />
+          </View> : null}
         <Avatar name={contact.name || 'Anonymous'} size="md" variant="cream" />
         <View style={styles.content}>
           <View style={styles.titleRow}>
@@ -46,7 +54,7 @@ export function ContactRow({
               {primaryPhone}
             </Text>}
         </View>
-        <IconSymbol name="chevron.right" size={14} color={colors.textTertiary} style={styles.chevron} />
+        {!selectionMode ? <IconSymbol name="chevron.right" size={14} color={colors.textTertiary} style={styles.chevron} /> : null}
       </View>
       {showDivider && <View style={[styles.divider, {
       backgroundColor: colors.borderSoft
@@ -64,6 +72,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12
+  },
+  checkboxWrap: {
+    marginRight: 10
   },
   content: {
     flex: 1,

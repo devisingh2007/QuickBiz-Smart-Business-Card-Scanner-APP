@@ -253,4 +253,13 @@ export class ContactService {
     }
     return contact;
   }
+
+  public static async bulkDelete(userId: string, ids: string[]) {
+    const uniqueIds = Array.from(new Set(ids));
+    const result = await Contact.deleteMany({
+      _id: { $in: uniqueIds },
+      userId,
+    });
+    return { deletedCount: result.deletedCount || 0 };
+  }
 }

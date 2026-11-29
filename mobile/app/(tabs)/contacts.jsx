@@ -8,10 +8,11 @@ import { useDefaultCategory, } from '@/hooks/use-default-category';
 import { useTheme, } from '@/hooks/use-theme';
 import { apiService, } from '@/services/api.service';
 import { contactStore, } from '@/services/contact.store';
+import { exportService, } from '@/services/export.service';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect, useRouter, } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState, } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View, } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View, } from 'react-native';
 import { SafeAreaView, } from 'react-native-safe-area-context';
 const SORT_STORAGE_KEY = '@quickbiz_contacts_sort';
 const SORT_OPTIONS = [{
@@ -29,6 +30,7 @@ const SORT_OPTIONS = [{
 }];
 export default function ContactsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams();
   const {
     colors,
     isDark
@@ -40,12 +42,113 @@ export default function ContactsScreen() {
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedTag, setSelectedTag] = useState(null);
+  const [onlyLowQuality, setOnlyLowQuality] = useState(false);
   const [sortBy, setSortBy] = useState('recent');
   const [isSortModalVisible, setIsSortModalVisible] = useState(false);
   const [allContacts, setAllContacts] = useState([]);
   const [contacts, setContacts] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [isBulkCategoryModalVisible, setIsBulkCategoryModalVisible] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const categories = ['All', 'Favorites', ...CATEGORIES];
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds([]);
+    setIsBulkCategoryModalVisible(false);
+  }, []);
+  useEffect(() => {
+    if (!selectionMode) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      exitSelectionMode();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selectionMode, exitSelectionMode]);
+  const enterSelectionMode = id => {
+    if (!id) return;
+    setSelectionMode(true);
+    setSelectedIds(prev => (prev.includes(id) ? prev : [...prev, id]));
+  };
+  const toggleSelectId = id => {
+    if (!id) return;
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+  const allVisibleSelected = contacts.length > 0 && contacts.every(c => selectedIds.includes(c.id));
+  const handleSelectAllToggle = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(contacts.map(c => c.id).filter(Boolean));
+    }
+  };
+  const handleBulkDelete = () => {
+    if (selectedIds.length === 0 || bulkBusy) return;
+    const count = selectedIds.length;
+    Alert.alert('Delete Contacts', `Delete ${count} selected ${count === 1 ? 'contact' : 'contacts'}? This removes them from QuickBiz and linked phonebook records.`, [{
+      text: 'Cancel',
+      style: 'cancel'
+    }, {
+      text: 'Delete',
+      style: 'destructive',
+      onPress: async () => {
+        setBulkBusy(true);
+        try {
+          await contactStore.bulkDelete(selectedIds);
+          setAllContacts([...contactStore.getContacts()]);
+          exitSelectionMode();
+        } catch (err) {
+          Alert.alert('Delete Failed', err?.message || 'Unable to delete selected contacts.');
+        } finally {
+          setBulkBusy(false);
+        }
+      }
+    }]);
+  };
+  const handleBulkUpdateCategory = async newCategory => {
+    if (selectedIds.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      await contactStore.bulkUpdateCategory(selectedIds, newCategory);
+      setAllContacts([...contactStore.getContacts()]);
+      exitSelectionMode();
+    } catch (err) {
+      Alert.alert('Update Failed', err?.message || 'Unable to update category.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+  const handleBulkExport = () => {
+    if (selectedIds.length === 0 || bulkBusy) return;
+    const idSet = new Set(selectedIds);
+    const chosen = allContacts.filter(c => idSet.has(c.id));
+    if (chosen.length === 0) return;
+    Alert.alert(`Export ${chosen.length} Contacts`, 'Choose export format:', [{
+      text: 'Cancel',
+      style: 'cancel'
+    }, {
+      text: 'CSV',
+      onPress: async () => {
+        try {
+          await exportService.shareAllContactsCsv(chosen);
+          exitSelectionMode();
+        } catch (err) {
+          Alert.alert('Export Failed', err?.message || 'Unable to export selected contacts as CSV.');
+        }
+      }
+    }, {
+      text: 'vCard',
+      onPress: async () => {
+        try {
+          await exportService.shareAllContactsVCard(chosen);
+          exitSelectionMode();
+        } catch (err) {
+          Alert.alert('Export Failed', err?.message || 'Unable to export selected contacts as vCard.');
+        }
+      }
+    }]);
+  };
   useEffect(() => {
     AsyncStorage.getItem(SORT_STORAGE_KEY).then(saved => {
       if (saved && SORT_OPTIONS.some(opt => opt.key === saved)) {
@@ -53,6 +156,22 @@ export default function ContactsScreen() {
       }
     }).catch(() => {});
   }, []);
+  useEffect(() => {
+    if (typeof params.category === 'string' && ['All', 'Favorites', ...CATEGORIES].includes(params.category)) {
+      setSelectedCategory(params.category);
+    }
+    if (typeof params.q === 'string') {
+      setSearchQuery(params.q);
+    }
+    if (typeof params.sort === 'string' && SORT_OPTIONS.some(opt => opt.key === params.sort)) {
+      setSortBy(params.sort);
+    }
+    if (params.quality === 'low') {
+      setOnlyLowQuality(true);
+    } else if (params.category || params.q) {
+      setOnlyLowQuality(false);
+    }
+  }, [params.category, params.q, params.sort, params.quality]);
   const handleSelectSort = async key => {
     setSortBy(key);
     setIsSortModalVisible(false);
@@ -106,10 +225,12 @@ export default function ContactsScreen() {
   useEffect(() => {
     const query = debouncedSearchQuery.toLowerCase().trim();
     const filtered = allContacts.filter(contact => {
+      if (contact?.deletedAt) return false;
       const matchesSearch = !query || contact.name.toLowerCase().includes(query) || contact.company && contact.company.toLowerCase().includes(query) || contact.designation && contact.designation.toLowerCase().includes(query) || contact.notes && contact.notes.toLowerCase().includes(query) || contact.metAt && contact.metAt.toLowerCase().includes(query) || (contact.tags || []).some(t => t.toLowerCase().includes(query)) || (contact.emails || []).some(e => e.value.toLowerCase().includes(query)) || (contact.phones || []).some(p => p.value.toLowerCase().includes(query));
       const matchesCategory = selectedCategory === 'All' || (selectedCategory === 'Favorites' ? Boolean(contact.isFavorite) : contact.category === selectedCategory);
       const matchesTag = !selectedTag || (contact.tags || []).includes(selectedTag);
-      return matchesSearch && matchesCategory && matchesTag;
+      const matchesQuality = !onlyLowQuality || (typeof contact.extractionQualityScore === 'number' && contact.extractionQualityScore < 60);
+      return matchesSearch && matchesCategory && matchesTag && matchesQuality;
     });
     const sorted = [...filtered].sort((a, b) => {
       if (sortBy === 'az') {
@@ -140,7 +261,7 @@ export default function ContactsScreen() {
       return timeB - timeA;
     });
     setContacts(sorted);
-  }, [allContacts, selectedCategory, selectedTag, debouncedSearchQuery, sortBy]);
+  }, [allContacts, selectedCategory, selectedTag, onlyLowQuality, debouncedSearchQuery, sortBy]);
   useFocusEffect(useCallback(() => {
     fetchContacts();
   }, [fetchContacts]));
@@ -149,26 +270,62 @@ export default function ContactsScreen() {
   }]} edges={['top', 'left', 'right']}>
     {/* Editorial Header */}
     <View style={styles.header}>
-      <View>
-        <Text style={[styles.headerTitle, {
-          color: colors.textPrimary
-        }]}>Contacts</Text>
-        <Text style={[styles.countBadge, {
-          color: colors.textMuted
-        }]}>
-          {contacts.length} {contacts.length === 1 ? 'record' : 'records'}
-        </Text>
-      </View>
+      {selectionMode ? <>
+          <View style={{
+          flex: 1,
+          marginRight: 8
+        }}>
+            <Text style={[styles.headerTitle, {
+            color: colors.textPrimary
+          }]} numberOfLines={1}>{selectedIds.length} selected</Text>
+            <Text style={[styles.countBadge, {
+            color: colors.textMuted
+          }]} numberOfLines={1}>
+              Tap contacts to toggle
+            </Text>
+          </View>
+          <View style={styles.selectionHeaderActions}>
+            <TouchableOpacity style={[styles.selectionHeaderBtn, {
+            backgroundColor: colors.surface,
+            borderColor: colors.border
+          }]} onPress={handleSelectAllToggle} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel={allVisibleSelected ? 'Deselect all' : 'Select all'}>
+              <Text style={[styles.selectionHeaderBtnText, {
+              color: Palette.primary
+            }]}>
+                {allVisibleSelected ? 'Clear all' : 'Select all'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.selectionHeaderBtn, {
+            backgroundColor: colors.surface,
+            borderColor: colors.border
+          }]} onPress={exitSelectionMode} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel="Cancel selection">
+              <Text style={[styles.selectionHeaderBtnText, {
+              color: colors.textSecondary
+            }]}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </> : <>
+          <View>
+            <Text style={[styles.headerTitle, {
+            color: colors.textPrimary
+          }]}>Contacts</Text>
+            <Text style={[styles.countBadge, {
+            color: colors.textMuted
+          }]}>
+              {contacts.length} {contacts.length === 1 ? 'record' : 'records'}
+            </Text>
+          </View>
 
-      <TouchableOpacity style={styles.newContactBtn} onPress={() => router.push({
-        pathname: '/review',
-        params: {
-          category: selectedCategory !== 'All' && selectedCategory !== 'Favorites' ? selectedCategory : defaultCategory
-        }
-      })} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel="Add new contact">
-        <IconSymbol name="plus" size={14} color="#FFFFFF" />
-        <Text style={styles.newContactBtnText}>New Contact</Text>
-      </TouchableOpacity>
+          <TouchableOpacity style={styles.newContactBtn} onPress={() => router.push({
+          pathname: '/review',
+          params: {
+            category: selectedCategory !== 'All' && selectedCategory !== 'Favorites' ? selectedCategory : defaultCategory
+          }
+        })} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel="Add new contact">
+            <IconSymbol name="plus" size={14} color="#FFFFFF" />
+            <Text style={styles.newContactBtnText}>New Contact</Text>
+          </TouchableOpacity>
+        </>}
     </View>
 
     {/* Search Bar + Sort Trigger */}
@@ -263,6 +420,16 @@ export default function ContactsScreen() {
         </ScrollView>
       </View>}
 
+    {onlyLowQuality ? <View style={[styles.lowQualityBanner, {
+      backgroundColor: Palette.warningLight,
+      borderBottomColor: colors.borderSoft
+    }]}>
+        <Text style={styles.lowQualityBannerText}>Showing cards with quality score under 60%</Text>
+        <TouchableOpacity onPress={() => setOnlyLowQuality(false)} accessibilityRole="button" accessibilityLabel="Clear quality filter">
+          <Text style={styles.lowQualityClearText}>Clear</Text>
+        </TouchableOpacity>
+      </View> : null}
+
     {/* Contact List */}
     {loading ? <View style={styles.loadingContainer}>
       <ActivityIndicator color={Palette.primary} size="small" />
@@ -276,15 +443,77 @@ export default function ContactsScreen() {
       params: {
         category: defaultCategory
       }
-    })} /> : <FlatList data={contacts} keyExtractor={(item, index) => item.id || index.toString()} contentContainerStyle={styles.listContent} renderItem={({
+    })} /> : <FlatList data={contacts} keyExtractor={(item, index) => item.id || index.toString()} contentContainerStyle={[styles.listContent, selectionMode && {
+      paddingBottom: 96
+    }]} renderItem={({
       item,
       index
-    }) => <ContactRow contact={item} onPress={() => router.push({
+    }) => <ContactRow contact={item} selectionMode={selectionMode} selected={selectedIds.includes(item.id)} onLongPress={() => enterSelectionMode(item.id)} onPress={() => selectionMode ? toggleSelectId(item.id) : router.push({
       pathname: '/contact-details',
       params: {
         id: item.id
       }
     })} showDivider={index < contacts.length - 1} />} />}
+
+    {selectionMode ? <View style={[styles.bulkActionBar, {
+      backgroundColor: colors.card,
+      borderTopColor: colors.border
+    }]}>
+        <TouchableOpacity style={[styles.bulkActionBtn, selectedIds.length === 0 && styles.bulkActionDisabled]} disabled={selectedIds.length === 0 || bulkBusy} onPress={() => setIsBulkCategoryModalVisible(true)} accessibilityRole="button" accessibilityLabel="Change category for selected contacts">
+          <IconSymbol name="tag.fill" size={16} color={Palette.primary} />
+          <Text style={[styles.bulkActionLabel, {
+          color: colors.textPrimary
+        }]}>Category</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={[styles.bulkActionBtn, selectedIds.length === 0 && styles.bulkActionDisabled]} disabled={selectedIds.length === 0 || bulkBusy} onPress={handleBulkExport} accessibilityRole="button" accessibilityLabel="Export selected contacts">
+          <IconSymbol name="square.and.arrow.up" size={16} color={colors.textPrimary} />
+          <Text style={[styles.bulkActionLabel, {
+          color: colors.textPrimary
+        }]}>Export</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={[styles.bulkActionBtn, selectedIds.length === 0 && styles.bulkActionDisabled]} disabled={selectedIds.length === 0 || bulkBusy} onPress={handleBulkDelete} accessibilityRole="button" accessibilityLabel="Delete selected contacts">
+          <IconSymbol name="trash.fill" size={16} color={Palette.error} />
+          <Text style={[styles.bulkActionLabel, {
+          color: Palette.error
+        }]}>Delete</Text>
+        </TouchableOpacity>
+      </View> : null}
+
+    {/* Bulk Change Category Bottom Sheet Modal */}
+    <Modal visible={isBulkCategoryModalVisible} transparent animationType="slide" onRequestClose={() => setIsBulkCategoryModalVisible(false)}>
+      <Pressable style={styles.bottomSheetBackdrop} onPress={() => setIsBulkCategoryModalVisible(false)}>
+        <Pressable style={[styles.bottomSheetContent, {
+        backgroundColor: colors.card,
+        borderColor: colors.border
+      }]} onPress={e => e.stopPropagation()}>
+          <View style={[styles.modalHeader, {
+          borderBottomColor: colors.borderSoft
+        }]}>
+            <Text style={[styles.modalTitle, {
+            color: colors.textPrimary
+          }]}>Change Category ({selectedIds.length})</Text>
+            <TouchableOpacity onPress={() => setIsBulkCategoryModalVisible(false)} style={[styles.modalCloseBtn, {
+            backgroundColor: colors.surface
+          }]} accessibilityRole="button" accessibilityLabel="Close category picker">
+              <IconSymbol name="xmark" size={16} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.sortOptionsList}>
+            {CATEGORIES.map(cat => <TouchableOpacity key={cat} style={[styles.sortOption, {
+            backgroundColor: colors.surface,
+            borderColor: colors.borderSoft
+          }]} onPress={() => handleBulkUpdateCategory(cat)} disabled={bulkBusy} activeOpacity={0.7}>
+                <Text style={[styles.sortOptionText, {
+              color: colors.textPrimary
+            }]}>{cat}</Text>
+                <IconSymbol name="chevron.right" size={14} color={colors.textMuted} />
+              </TouchableOpacity>)}
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
 
     {/* Sort Menu Modal */}
     <Modal visible={isSortModalVisible} transparent animationType="fade" onRequestClose={() => setIsSortModalVisible(false)}>
@@ -492,6 +721,82 @@ const styles = StyleSheet.create({
   },
   sortOptionTextSelected: {
     fontWeight: '600',
+    color: Palette.primary
+  },
+  selectionHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  selectionHeaderBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 6,
+    borderWidth: 1
+  },
+  selectionHeaderBtnText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '600'
+  },
+  bulkActionBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderTopWidth: 1
+  },
+  bulkActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8
+  },
+  bulkActionDisabled: {
+    opacity: 0.4
+  },
+  bulkActionLabel: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 13,
+    fontWeight: '600'
+  },
+  bottomSheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    justifyContent: 'flex-end'
+  },
+  bottomSheetContent: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: 1,
+    padding: 20,
+    paddingBottom: 28
+  },
+  lowQualityBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth
+  },
+  lowQualityBannerText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#78350F'
+  },
+  lowQualityClearText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12.5,
+    fontWeight: '700',
     color: Palette.primary
   }
 });
