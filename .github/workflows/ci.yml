@@ -15,7 +15,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install server dependencies
         run: npm --prefix server ci
@@ -28,6 +28,9 @@ jobs:
 
       - name: Lint mobile
         run: npm --prefix mobile run lint
+
+      - name: Run unit tests
+        run: node --test scripts/test_features.js
 
       - name: Run OCR parser benchmark (require 105/105)
         run: node scripts/benchmark_ocr_parser.js
