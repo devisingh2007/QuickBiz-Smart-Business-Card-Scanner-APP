@@ -153,6 +153,15 @@ export default function AuthScreen() {
 
           <InputField label="Password" placeholder={isLogin ? 'Enter your password' : 'Min 8 chars, 1 letter & 1 number'} value={password} onChangeText={setPassword} error={errors.password} secureTextEntry autoCapitalize="none" autoCorrect={false} leftIcon={<IconSymbol name="lock.fill" size={16} color={colors.textMuted} />} />
 
+          {isLogin ? <TouchableOpacity onPress={() => router.push({
+          pathname: '/forgot-password',
+          params: email.trim() ? {
+            email: email.trim()
+          } : undefined
+        })} style={styles.forgotPasswordRow} accessibilityRole="button" accessibilityLabel="Forgot password">
+              <Text style={styles.forgotPasswordText}>Forgot password?</Text>
+            </TouchableOpacity> : null}
+
           <PrimaryButton title={isLogin ? 'Sign In' : 'Create Account'} onPress={handleSubmit} loading={loading} style={styles.submitBtn} />
         </View>
 
@@ -246,6 +255,17 @@ const styles = StyleSheet.create({
   },
   submitBtn: {
     marginTop: Spacing.sm
+  },
+  forgotPasswordRow: {
+    alignSelf: 'flex-end',
+    marginTop: -6,
+    marginBottom: Spacing.sm,
+    paddingVertical: 4
+  },
+  forgotPasswordText: {
+    ...Typography.bodySmMedium,
+    color: Palette.primary,
+    fontSize: 13
   },
   footer: {
     alignItems: 'center',

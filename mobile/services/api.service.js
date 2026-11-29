@@ -197,6 +197,26 @@ class ApiService {
   async logout() {
     await this.setSession(null, null);
   }
+  async forgotPassword(email) {
+    return this.request(`${BASE_URL}/auth/forgot-password`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        email
+      })
+    });
+  }
+  async resetPassword(email, code, newPassword) {
+    return this.request(`${BASE_URL}/auth/reset-password`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        email,
+        code,
+        newPassword
+      })
+    });
+  }
   async createContact(contactData, forceSave = false) {
     return this.request(`${BASE_URL}/contacts`, {
       method: 'POST',

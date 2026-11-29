@@ -12,6 +12,7 @@ export function InputField({
   error,
   disabled = false,
   leftIcon,
+  rightElement,
   containerStyle,
   style,
   onFocus,
@@ -47,6 +48,7 @@ export function InputField({
       }, leftIcon ? styles.inputWithIcon : null, disabled && {
         color: colors.textTertiary
       }, style]} {...rest} />
+      {rightElement ? <View style={styles.rightElementContainer}>{rightElement}</View> : null}
     </View>
     {error && <Text style={[styles.errorText, {
       color: colors.error
@@ -81,6 +83,11 @@ const styles = StyleSheet.create({
   },
   iconContainer: {
     marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  rightElementContainer: {
+    marginLeft: 8,
     alignItems: 'center',
     justifyContent: 'center'
   },

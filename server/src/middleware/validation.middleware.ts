@@ -34,6 +34,22 @@ const isValidUrl = (rawUrl: string): boolean => {
 
 const VALID_CATEGORIES = ['Client', 'Recruiter', 'Investor', 'Developer', 'Business Partner', 'Customer', 'Friend', 'Other'];
 
+const validatePasswordStrength = (password: unknown, res: Response): boolean => {
+  if (!password || typeof password !== 'string') {
+    res.status(400).json({ success: false, message: 'Password is required.' });
+    return false;
+  }
+  if (password.length < 8) {
+    res.status(400).json({ success: false, message: 'Password must be at least 8 characters long.' });
+    return false;
+  }
+  if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+    res.status(400).json({ success: false, message: 'Password must contain at least one letter and one number.' });
+    return false;
+  }
+  return true;
+};
+
 export const validateRegister = (req: Request, res: Response, next: NextFunction): void => {
   const { name, email, password } = req.body;
 
@@ -47,21 +63,36 @@ export const validateRegister = (req: Request, res: Response, next: NextFunction
     return;
   }
 
-  if (!password || typeof password !== 'string') {
-    res.status(400).json({ success: false, message: 'Password is required.' });
+  if (!validatePasswordStrength(password, res)) {
     return;
   }
 
-  // Password requirements: min length 8, contains at least one letter and one number
-  if (password.length < 8) {
-    res.status(400).json({ success: false, message: 'Password must be at least 8 characters long.' });
+  next();
+};
+
+export const validateForgotPassword = (req: Request, res: Response, next: NextFunction): void => {
+  const { email } = req.body;
+  if (!email || typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
+    res.status(400).json({ success: false, message: 'A valid email address is required.' });
+    return;
+  }
+  next();
+};
+
+export const validateResetPassword = (req: Request, res: Response, next: NextFunction): void => {
+  const { email, code, newPassword } = req.body;
+
+  if (!email || typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
+    res.status(400).json({ success: false, message: 'A valid email address is required.' });
     return;
   }
 
-  const hasLetter = /[a-zA-Z]/.test(password);
-  const hasNumber = /[0-9]/.test(password);
-  if (!hasLetter || !hasNumber) {
-    res.status(400).json({ success: false, message: 'Password must contain at least one letter and one number.' });
+  if (typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
+    res.status(400).json({ success: false, message: 'A valid 6-digit reset code is required.' });
+    return;
+  }
+
+  if (!validatePasswordStrength(newPassword, res)) {
     return;
   }
 
@@ -211,26 +242,6 @@ export const validateContactPayload = (req: Request, res: Response, next: NextFu
     }
   }
 
-  next();
-};
-
-export const validateSearchParams = (req: Request, res: Response, next: NextFunction): void => {
-  const { q, category } = req.query;
-
-  if (q !== undefined) {
-    if (typeof q !== 'string' || q.length > 100) {
-      res.status(400).json({ success: false, message: 'Search query must be a string under 100 characters.' });
-      return;
-    }
-  }
-
-  if (category !== undefined && category !== '') {
-    if (typeof category !== 'string' || !VALID_CATEGORIES.includes(category)) {
-      res.status(400).json({ success: false, message: 'Category parameter is invalid.' });
-      return;
-    }
-  }
-
   if (isFavorite !== undefined && typeof isFavorite !== 'boolean') {
     res.status(400).json({ success: false, message: 'isFavorite must be a boolean.' });
     return;
@@ -257,6 +268,26 @@ export const validateSearchParams = (req: Request, res: Response, next: NextFunc
   if (source !== undefined && source !== null) {
     if (typeof source !== 'string' || !['business_card', 'qr', 'manual'].includes(source)) {
       res.status(400).json({ success: false, message: 'Invalid contact source.' });
+      return;
+    }
+  }
+
+  next();
+};
+
+export const validateSearchParams = (req: Request, res: Response, next: NextFunction): void => {
+  const { q, category } = req.query;
+
+  if (q !== undefined) {
+    if (typeof q !== 'string' || q.length > 100) {
+      res.status(400).json({ success: false, message: 'Search query must be a string under 100 characters.' });
+      return;
+    }
+  }
+
+  if (category !== undefined && category !== '') {
+    if (typeof category !== 'string' || !VALID_CATEGORIES.includes(category)) {
+      res.status(400).json({ success: false, message: 'Category parameter is invalid.' });
       return;
     }
   }
