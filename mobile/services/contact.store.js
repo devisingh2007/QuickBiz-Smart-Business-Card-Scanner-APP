@@ -1,8 +1,56 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Contacts from 'expo-contacts';
 import { Platform, } from 'react-native';
-import { normalizeEmail, normalizePhone, } from '../utils/normalize';
-import { apiService, } from './api.service';
+import { normalizeEmail, normalizePhone, } from '../utils/normalize.js';
+import { apiService, } from './api.service.js';
+
+const LOCAL_ONLY_FIELDS = [
+  'cardImageUri',
+  'notificationId',
+  'syncStatus',
+  'syncOperation',
+  'localUpdatedAt',
+  'serverUpdatedAt'
+];
+
+const stripLocalOnlyFields = data => {
+  if (!data || typeof data !== 'object') return {};
+  const clean = {
+    ...data
+  };
+  for (const field of LOCAL_ONLY_FIELDS) {
+    delete clean[field];
+  }
+  return clean;
+};
+
+const cleanupDeletedContactAssets = async contact => {
+  if (!contact) return;
+  if (contact.cardImageUri) {
+    try {
+      const {
+        imageService
+      } = await import('./image.service.js');
+      await imageService.deleteCardImage(contact.cardImageUri);
+    } catch {
+      // Ignore cleanup failures in non-device environments
+    }
+  }
+};
+const normalizeTags = tags => {
+  if (!Array.isArray(tags)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const tag of tags) {
+    if (typeof tag !== 'string') continue;
+    const cleaned = tag.trim().toLowerCase();
+    if (!cleaned || cleaned.length > 30 || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+    if (result.length >= 10) break;
+  }
+  return result;
+};
 class ContactStore {
   contacts = [];
   initialized = false;
@@ -50,6 +98,8 @@ class ContactStore {
     const newContact = {
       ...contact,
       id,
+      isFavorite: Boolean(contact.isFavorite),
+      tags: normalizeTags(contact.tags),
       syncStatus: 'pending',
       syncOperation: 'create',
       localUpdatedAt: timestamp
@@ -59,7 +109,8 @@ class ContactStore {
     let savedId = id;
     if (apiService.isAuthenticated()) {
       try {
-        const response = await apiService.createContact(contact, forceSync);
+        const remotePayload = stripLocalOnlyFields(contact);
+        const response = await apiService.createContact(remotePayload, forceSync);
         if (response.duplicate) {
           if (!forceSync) {
             this.contacts = this.contacts.filter(c => c.id !== id);
@@ -99,25 +150,33 @@ class ContactStore {
   }
   async updateContact(id, updatedData) {
     await this.initialize();
+    const sanitizedData = {
+      ...updatedData
+    };
+    if ('tags' in sanitizedData) {
+      sanitizedData.tags = normalizeTags(sanitizedData.tags);
+    }
+    const remotePayload = stripLocalOnlyFields(sanitizedData);
+    const hasRemoteChanges = Object.keys(remotePayload).length > 0;
     const timestamp = new Date().toISOString();
     this.contacts = this.contacts.map(c => {
       if (c.id === id) {
         const isCreate = c.syncOperation === 'create' || id.startsWith('local_');
         return {
           ...c,
-          ...updatedData,
-          syncStatus: 'pending',
-          syncOperation: isCreate ? 'create' : 'update',
-          localUpdatedAt: timestamp
+          ...sanitizedData,
+          syncStatus: hasRemoteChanges ? 'pending' : c.syncStatus,
+          syncOperation: hasRemoteChanges ? isCreate ? 'create' : 'update' : c.syncOperation,
+          localUpdatedAt: hasRemoteChanges ? timestamp : c.localUpdatedAt
         };
       }
       return c;
     });
     await this.persistLocal();
     const contact = this.contacts.find(c => c.id === id);
-    if (contact && apiService.isAuthenticated() && !id.startsWith('local_')) {
+    if (contact && hasRemoteChanges && apiService.isAuthenticated() && !id.startsWith('local_')) {
       try {
-        const response = await apiService.updateContact(id, updatedData);
+        const response = await apiService.updateContact(id, remotePayload);
         await this.updateLocalSyncStatus(id, 'synced', undefined, response.updatedAt);
       } catch {
         await this.updateLocalSyncStatus(id, 'failed');
@@ -130,6 +189,7 @@ class ContactStore {
     const nativeId = contact?.nativeContactId;
     this.contacts = this.contacts.filter(c => c.id !== id);
     await this.persistLocal();
+    await cleanupDeletedContactAssets(contact);
 
     // Remove linked contact from phone's native address book if present
     if (nativeId && Platform.OS !== 'web') {
@@ -223,9 +283,7 @@ class ContactStore {
     if (unsynced.length === 0) return;
     for (const contact of unsynced) {
       try {
-        const cleanContact = {
-          ...contact
-        };
+        const cleanContact = stripLocalOnlyFields(contact);
         if (cleanContact.id?.startsWith('local_')) {
           delete cleanContact.id;
         }
@@ -283,10 +341,10 @@ class ContactStore {
             if (localTime > remoteTime) {
               merged.push(local);
             } else {
-              merged.push(this.formatRemoteContact(remote));
+              merged.push(this.formatRemoteContact(remote, local));
             }
           } else {
-            merged.push(this.formatRemoteContact(remote));
+            merged.push(this.formatRemoteContact(remote, local));
           }
         } else {
           if (local.syncStatus === 'pending' || local.syncStatus === 'failed') {
@@ -317,7 +375,7 @@ class ContactStore {
       console.warn('Initial cloud sync after login failed:', err);
     }
   }
-  formatRemoteContact(remote) {
+  formatRemoteContact(remote, existingLocal = null) {
     return {
       id: remote._id,
       name: remote.name,
@@ -329,10 +387,19 @@ class ContactStore {
       officeAddress: remote.officeAddress,
       category: remote.category,
       nativeContactId: remote.nativeContactId,
+      source: remote.source,
       syncStatus: 'synced',
       localUpdatedAt: remote.updatedAt,
       serverUpdatedAt: remote.updatedAt,
-      extractionQualityScore: remote.extractionQualityScore
+      extractionQualityScore: remote.extractionQualityScore,
+      notes: remote.notes,
+      metAt: remote.metAt,
+      metDate: remote.metDate,
+      isFavorite: Boolean(remote.isFavorite),
+      tags: normalizeTags(remote.tags),
+      ...(existingLocal?.cardImageUri ? {
+        cardImageUri: existingLocal.cardImageUri
+      } : {})
     };
   }
   async clearAll() {

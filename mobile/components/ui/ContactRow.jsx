@@ -24,11 +24,15 @@ export function ContactRow({
         <Avatar name={contact.name || 'Anonymous'} size="md" variant="cream" />
         <View style={styles.content}>
           <View style={styles.titleRow}>
-            <Text style={[styles.name, {
-            color: colors.textPrimary
-          }]} numberOfLines={1}>
-              {contact.name || 'Unnamed Contact'}
-            </Text>
+            <View style={styles.nameRow}>
+              <Text style={[styles.name, {
+              color: colors.textPrimary
+            }]} numberOfLines={1}>
+                {contact.name || 'Unnamed Contact'}
+              </Text>
+              {contact.isFavorite && <IconSymbol name="star.fill" size={14} color={Palette.primary} style={styles.favStar} />}
+              {Boolean(contact.cardImageUri) && <IconSymbol name="photo.fill" size={13} color={colors.textMuted} style={styles.imageIcon} />}
+            </View>
             {contact.category && <Badge label={contact.category} variant="cream" size="sm" />}
           </View>
           {subtitle.length > 0 && <Text style={[styles.subtitle, {
@@ -72,13 +76,24 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 2
   },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 6
+  },
   name: {
     fontFamily: Typography.fontFamily.sans,
     fontSize: 15,
     fontWeight: '600',
     color: Palette.ink,
-    flexShrink: 1,
-    marginRight: 6
+    flexShrink: 1
+  },
+  favStar: {
+    marginLeft: 5
+  },
+  imageIcon: {
+    marginLeft: 5
   },
   subtitle: {
     fontFamily: Typography.fontFamily.sans,

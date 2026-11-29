@@ -76,6 +76,27 @@ const contactSchema = new Schema(
       min: [0, 'Extraction quality score must be at least 0'],
       max: [100, 'Extraction quality score cannot exceed 100'],
     },
+    notes: {
+      type: String,
+      trim: true,
+      maxlength: [2000, 'Notes cannot exceed 2000 characters'],
+    },
+    metAt: {
+      type: String,
+      trim: true,
+      maxlength: [200, 'Met at location cannot exceed 200 characters'],
+    },
+    metDate: {
+      type: Date,
+    },
+    isFavorite: {
+      type: Boolean,
+      default: false,
+    },
+    tags: {
+      type: [String],
+      default: [],
+    },
   },
   {
     timestamps: true,

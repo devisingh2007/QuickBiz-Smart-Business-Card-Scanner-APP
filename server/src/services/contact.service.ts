@@ -14,6 +14,11 @@ export class ContactService {
     'category',
     'nativeContactId',
     'extractionQualityScore',
+    'notes',
+    'metAt',
+    'metDate',
+    'isFavorite',
+    'tags',
   ] as const;
 
   // Normalize legacy inputs (e.g. phone, email, website as strings) into structured arrays
@@ -62,12 +67,27 @@ export class ContactService {
       }));
     }
 
+    if (normalized.metDate === '') {
+      normalized.metDate = null;
+    }
+
+    if (Array.isArray(normalized.tags)) {
+      const seen = new Set<string>();
+      normalized.tags = normalized.tags
+        .map((t: any) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
+        .filter((t: string) => {
+          if (!t || seen.has(t)) return false;
+          seen.add(t);
+          return true;
+        });
+    }
+
     return normalized;
   }
 
   public static async createContact(userId: string, body: any) {
     const normalizedBody = this.normalizeInputFields(body);
-    const { name, phones, emails, company, designation, officeAddress, websites, category, nativeContactId, forceSave, extractionQualityScore } = normalizedBody;
+    const { name, phones, emails, company, designation, officeAddress, websites, category, nativeContactId, forceSave, extractionQualityScore, notes, metAt, metDate, isFavorite, tags, source } = normalizedBody;
 
     if (!name) {
       const err: any = new Error('Name is required');
@@ -122,7 +142,13 @@ export class ContactService {
       category,
       nativeContactId,
       syncStatus: 'synced',
+      source: source || 'business_card',
       extractionQualityScore,
+      notes,
+      metAt,
+      metDate: metDate || undefined,
+      isFavorite: Boolean(isFavorite),
+      tags: tags || [],
     });
 
     return contact;
@@ -146,6 +172,9 @@ export class ContactService {
         { designation: searchRegex },
         { 'emails.value': searchRegex },
         { 'phones.value': searchRegex },
+        { notes: searchRegex },
+        { metAt: searchRegex },
+        { tags: searchRegex },
       ];
     }
 
