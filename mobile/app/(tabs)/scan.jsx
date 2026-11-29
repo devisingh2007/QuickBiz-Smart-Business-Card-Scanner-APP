@@ -3,6 +3,7 @@ import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { PrimaryButton, } from '@/components/ui/PrimaryButton';
 import { SunsetStripe, } from '@/components/ui/SunsetStripe';
 import { BorderRadius, Spacing, Typography, } from '@/constants/theme';
+import { getDefaultCategory, useDefaultCategory, } from '@/hooks/use-default-category';
 import { ocrService, } from '@/services/ocr.service';
 import { CameraView, useCameraPermissions, } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
@@ -14,16 +15,20 @@ export default function ScanScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const cameraRef = useRef(null);
+  const {
+    defaultCategory
+  } = useDefaultCategory();
   const [permission, requestPermission] = useCameraPermissions();
   const [scanState, setScanState] = useState('scan');
   const [photoUri, setPhotoUri] = useState(null);
   const [flashOn, setFlashOn] = useState(false);
   const isWebPlatform = Platform.OS === 'web';
-  const handleEnterManually = () => {
+  const handleEnterManually = async () => {
+    const category = (await getDefaultCategory()) || defaultCategory;
     router.push({
       pathname: '/review',
       params: {
-        category: 'Other'
+        category
       }
     });
   };
@@ -103,6 +108,7 @@ export default function ScanScreen() {
       const {
         parsedData
       } = await ocrService.processImage(photoUri);
+      const category = (await getDefaultCategory()) || defaultCategory;
       router.push({
         pathname: '/review',
         params: {
@@ -114,7 +120,7 @@ export default function ScanScreen() {
           emailsJson: JSON.stringify(parsedData.emails || []),
           websitesJson: JSON.stringify(parsedData.websites || []),
           extractionQualityScore: String(parsedData.extractionQualityScore || 0),
-          category: 'Other'
+          category
         }
       });
       setPhotoUri(null);

@@ -56,6 +56,7 @@ class ContactStore {
     };
     this.contacts = [newContact, ...this.contacts];
     await this.persistLocal();
+    let savedId = id;
     if (apiService.isAuthenticated()) {
       try {
         const response = await apiService.createContact(contact, forceSync);
@@ -67,18 +68,33 @@ class ContactStore {
           return {
             success: false,
             duplicate: true,
-            message: response.message
+            message: response.message,
+            existingContact: response.existingContact
           };
         }
         if (response.success && response.contact) {
+          savedId = response.contact._id;
           await this.updateLocalSyncStatus(id, 'synced', response.contact._id, response.contact.updatedAt);
         }
-      } catch {
+      } catch (err) {
+        if (err?.duplicate || err?.status === 409) {
+          if (!forceSync) {
+            this.contacts = this.contacts.filter(c => c.id !== id);
+            await this.persistLocal();
+          }
+          return {
+            success: false,
+            duplicate: true,
+            message: err.message,
+            existingContact: err.existingContact
+          };
+        }
         await this.updateLocalSyncStatus(id, 'failed');
       }
     }
     return {
-      success: true
+      success: true,
+      id: savedId
     };
   }
   async updateContact(id, updatedData) {
@@ -231,7 +247,25 @@ class ContactStore {
   async handleLoginSync() {
     await this.initialize(true);
     try {
-      const remoteContacts = await apiService.getContacts(undefined, undefined, 1, 1000);
+      const pageSize = 100;
+      const remoteContacts = [];
+      let page = 1;
+      let totalPages = 1;
+      do {
+        const { contacts: pageContacts, pagination } = await apiService.getContactsPage(undefined, undefined, page, pageSize);
+        remoteContacts.push(...pageContacts);
+        if (pageContacts.length === 0) break;
+        if (pagination && typeof pagination.pages === 'number') {
+          totalPages = pagination.pages;
+        } else if (pagination && typeof pagination.total === 'number') {
+          totalPages = Math.ceil(pagination.total / pageSize);
+        } else if (pageContacts.length < pageSize) {
+          break;
+        } else {
+          totalPages = page + 1;
+        }
+        page += 1;
+      } while (page <= totalPages);
       const localContacts = [...this.contacts];
       const merged = [];
       const remoteIdsHandled = new Set();

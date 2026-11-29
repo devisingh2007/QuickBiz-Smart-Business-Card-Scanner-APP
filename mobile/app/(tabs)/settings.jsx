@@ -3,15 +3,14 @@ import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { CATEGORIES, } from '@/constants/categories';
 import { BorderRadius, Spacing, Typography, } from '@/constants/theme';
 import { useTheme, } from '@/hooks/use-theme';
+import { useDefaultCategory, } from '@/hooks/use-default-category';
 import { apiService, } from '@/services/api.service';
 import { contactStore, } from '@/services/contact.store';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { useFocusEffect, useRouter, } from 'expo-router';
 import React, { useCallback, useState, } from 'react';
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View, } from 'react-native';
 import { SafeAreaView, } from 'react-native-safe-area-context';
-const DEFAULT_CATEGORY_STORAGE_KEY = '@quickbiz_default_category';
 export default function SettingsScreen() {
   const router = useRouter();
   const {
@@ -20,31 +19,19 @@ export default function SettingsScreen() {
     themePreference,
     setThemePreference
   } = useTheme();
+  const {
+    defaultCategory,
+    setDefaultCategory
+  } = useDefaultCategory();
   const [user, setUser] = useState(null);
   const [syncStatus, setSyncStatus] = useState('Synced');
   const [contacts, setContacts] = useState([]);
-  const [defaultCategory, setDefaultCategory] = useState('Client');
   const [isCategoryModalVisible, setIsCategoryModalVisible] = useState(false);
   const [isThemeModalVisible, setIsThemeModalVisible] = useState(false);
   const appVersion = Constants.expoConfig?.version || '1.0.0';
-  const loadDefaultCategory = async () => {
-    try {
-      const saved = await AsyncStorage.getItem(DEFAULT_CATEGORY_STORAGE_KEY);
-      if (saved && CATEGORIES.includes(saved)) {
-        setDefaultCategory(saved);
-      }
-    } catch {
-      // Keep fallback default
-    }
-  };
   const handleSelectDefaultCategory = async cat => {
-    setDefaultCategory(cat);
     setIsCategoryModalVisible(false);
-    try {
-      await AsyncStorage.setItem(DEFAULT_CATEGORY_STORAGE_KEY, cat);
-    } catch (err) {
-      console.warn('Failed to save default category:', err);
-    }
+    await setDefaultCategory(cat);
   };
   const handleSelectTheme = theme => {
     setThemePreference(theme);
@@ -91,7 +78,6 @@ export default function SettingsScreen() {
     contactStore.initialize().then(() => {
       setContacts(contactStore.getContacts());
     });
-    loadDefaultCategory();
     checkSyncStatus(currentUser);
   }, []));
   const handleLogout = () => {

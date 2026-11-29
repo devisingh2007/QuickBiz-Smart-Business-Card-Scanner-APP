@@ -3,6 +3,19 @@ import { Contact } from '../models/contact.model';
 import { normalizeEmail, normalizePhone, normalizeWebsite } from '../utils/normalize';
 
 export class ContactService {
+  private static readonly ALLOWED_UPDATE_FIELDS = [
+    'name',
+    'phones',
+    'emails',
+    'websites',
+    'company',
+    'designation',
+    'officeAddress',
+    'category',
+    'nativeContactId',
+    'extractionQualityScore',
+  ] as const;
+
   // Normalize legacy inputs (e.g. phone, email, website as strings) into structured arrays
   public static normalizeInputFields(body: any) {
     const normalized = { ...body };
@@ -123,8 +136,10 @@ export class ContactService {
       filterQuery.category = category;
     }
 
-    if (q) {
-      const searchRegex = new RegExp(q as string, 'i');
+    const trimmedQuery = typeof q === 'string' ? q.trim() : '';
+    if (trimmedQuery) {
+      const escapedQuery = trimmedQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(escapedQuery, 'i');
       filterQuery.$or = [
         { name: searchRegex },
         { company: searchRegex },
@@ -134,10 +149,10 @@ export class ContactService {
       ];
     }
 
-    const parsedPage = Math.max(1, parseInt(page || '1', 10));
+    const parsedPage = Math.max(1, parseInt(page || '1', 10) || 1);
     const defaultLimit = 20;
     const maxLimit = 100;
-    const parsedLimit = Math.min(maxLimit, Math.max(1, parseInt(limit || String(defaultLimit), 10)));
+    const parsedLimit = Math.min(maxLimit, Math.max(1, parseInt(limit || String(defaultLimit), 10) || defaultLimit));
     const skip = (parsedPage - 1) * parsedLimit;
 
     const total = await Contact.countDocuments(filterQuery);
@@ -169,10 +184,17 @@ export class ContactService {
 
   public static async updateContact(userId: string, id: string, body: any) {
     const normalizedUpdateFields = this.normalizeInputFields(body);
+    const sanitizedUpdates: Record<string, any> = { syncStatus: 'synced' };
+
+    for (const field of ContactService.ALLOWED_UPDATE_FIELDS) {
+      if (normalizedUpdateFields[field] !== undefined) {
+        sanitizedUpdates[field] = normalizedUpdateFields[field];
+      }
+    }
 
     const contact = await Contact.findOneAndUpdate(
       { _id: id, userId },
-      { ...normalizedUpdateFields, syncStatus: 'synced' },
+      sanitizedUpdates,
       { new: true, runValidators: true }
     );
 

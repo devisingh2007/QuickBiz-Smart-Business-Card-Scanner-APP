@@ -1,10 +1,36 @@
 
 import { Request, Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Allows standard phone numbers with optional + prefix, digits, spaces, hyphens, parentheses, dots
 const PHONE_REGEX = /^[+]*[(]{0,1}[0-9]{1,4}[)]{0,1}[-\s\./0-9]*$/;
-const URL_REGEX = /^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})([\/\w \.-]*)*\/?$/;
+
+const isValidUrl = (rawUrl: string): boolean => {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /\s/.test(trimmed)) {
+    return false;
+  }
+  if (/^javascript:/i.test(trimmed) || (/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed) && !/^https?:\/\//i.test(trimmed))) {
+    return false;
+  }
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    const host = parsed.hostname;
+    if (!host || !host.includes('.')) {
+      return false;
+    }
+    const labels = host.split('.');
+    const tld = labels[labels.length - 1];
+    return Boolean(tld && tld.length >= 2 && labels.every((label) => label.length > 0));
+  } catch {
+    return false;
+  }
+};
 
 const VALID_CATEGORIES = ['Client', 'Recruiter', 'Investor', 'Developer', 'Business Partner', 'Customer', 'Friend', 'Other'];
 
@@ -124,7 +150,7 @@ export const validateContactPayload = (req: Request, res: Response, next: NextFu
     }
     for (let i = 0; i < websites.length; i++) {
       const w = websites[i];
-      if (!w || typeof w !== 'object' || !w.value || typeof w.value !== 'string' || !URL_REGEX.test(w.value)) {
+      if (!w || typeof w !== 'object' || !w.value || typeof w.value !== 'string' || !isValidUrl(w.value)) {
         res.status(400).json({ success: false, message: `Website at index ${i} must be a valid URL.` });
         return;
       }
@@ -183,5 +209,14 @@ export const validateSearchParams = (req: Request, res: Response, next: NextFunc
     }
   }
 
+  next();
+};
+
+export const validateObjectId = (req: Request, res: Response, next: NextFunction): void => {
+  const { id } = req.params;
+  if (typeof id !== 'string' || !mongoose.isValidObjectId(id)) {
+    res.status(400).json({ success: false, message: 'Invalid contact ID format.' });
+    return;
+  }
   next();
 };

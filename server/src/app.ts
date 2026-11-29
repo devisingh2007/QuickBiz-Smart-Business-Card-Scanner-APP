@@ -14,6 +14,9 @@ if (!process.env.JWT_SECRET) {
 
 const app = express();
 
+// Trust first reverse-proxy hop (e.g., Render/Nginx) for accurate rate-limit IP detection
+app.set('trust proxy', 1);
+
 // 1. Security Headers via Helmet
 app.use(helmet());
 
@@ -76,12 +79,28 @@ app.get('/', (req: Request, res: Response) => {
 app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/contacts', contactLimiter, contactRoutes);
 
-// Error handling middleware
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-  console.error(err.stack);
-  res.status(500).json({
+interface HttpError extends Error {
+  statusCode?: number;
+  status?: number;
+}
+
+// Global error handling middleware
+app.use((err: HttpError, req: Request, res: Response, _next: NextFunction) => {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const statusCode = err.statusCode || err.status || 500;
+  const errorName = err.name || (statusCode >= 500 ? 'InternalServerError' : 'RequestError');
+
+  if (!isProduction) {
+    console.error(err.stack || err.message);
+  } else {
+    console.error(`[ERROR] ${req.method} ${req.path} (${statusCode}): ${err.message}`);
+  }
+
+  res.status(statusCode).json({
     success: false,
-    message: err.message || 'Internal Server Error'
+    error: errorName,
+    message: isProduction && statusCode >= 500 ? 'Internal Server Error' : err.message || 'Internal Server Error',
+    ...(!isProduction && err.stack ? { stack: err.stack } : {}),
   });
 });
 

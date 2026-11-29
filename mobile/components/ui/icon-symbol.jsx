@@ -48,7 +48,11 @@ const MAPPING = {
   'folder.fill': 'folder',
   'externaldrive.fill': 'storage',
   'xmark.circle.fill': 'cancel',
-  'briefcase.fill': 'work'
+  'briefcase.fill': 'work',
+  'exclamationmark.triangle.fill': 'warning',
+  'location.fill': 'location-on',
+  'moon.fill': 'dark-mode',
+  'sun.max.fill': 'light-mode'
 };
 
 /**

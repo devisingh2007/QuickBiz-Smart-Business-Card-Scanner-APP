@@ -31,8 +31,12 @@ export default function AuthScreen() {
     }
     if (!password) {
       tempErrors.password = 'Password is required';
-    } else if (password.length < 6) {
-      tempErrors.password = 'Password must be at least 6 characters';
+    } else if (!isLogin) {
+      if (password.length < 8) {
+        tempErrors.password = 'Password must be at least 8 characters long';
+      } else if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+        tempErrors.password = 'Password must contain at least one letter and one number';
+      }
     }
     if (!isLogin && !name.trim()) {
       tempErrors.name = 'Full name is required';
@@ -147,7 +151,7 @@ export default function AuthScreen() {
            autoCorrect={false} 
            leftIcon={<IconSymbol name="envelope.fill" size={16} color={colors.textMuted} />} />
 
-          <InputField label="Password" placeholder="Minimum 6 characters" value={password} onChangeText={setPassword} error={errors.password} secureTextEntry autoCapitalize="none" autoCorrect={false} leftIcon={<IconSymbol name="lock.fill" size={16} color={colors.textMuted} />} />
+          <InputField label="Password" placeholder={isLogin ? 'Enter your password' : 'Min 8 chars, 1 letter & 1 number'} value={password} onChangeText={setPassword} error={errors.password} secureTextEntry autoCapitalize="none" autoCorrect={false} leftIcon={<IconSymbol name="lock.fill" size={16} color={colors.textMuted} />} />
 
           <PrimaryButton title={isLogin ? 'Sign In' : 'Create Account'} onPress={handleSubmit} loading={loading} style={styles.submitBtn} />
         </View>

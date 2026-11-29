@@ -8,19 +8,7 @@ export const connectDB = async (): Promise<void> => {
     await mongoose.connect(connUri);
     console.log('MongoDB Connected successfully');
   } catch (error: any) {
-    console.warn('Primary MongoDB connection failed:', error.message || error);
-    const localUri = 'mongodb://127.0.0.1:27017/quickbiz';
-    if (connUri !== localUri) {
-      console.log('Falling back to local MongoDB:', localUri);
-      try {
-        await mongoose.connect(localUri);
-        console.log('MongoDB Connected successfully (Local fallback)');
-      } catch (fallbackError) {
-        console.error('Local MongoDB fallback connection failed:', fallbackError);
-        process.exit(1);
-      }
-    } else {
-      process.exit(1);
-    }
+    console.error('MongoDB connection failed:', error?.message || error);
+    process.exit(1);
   }
 };

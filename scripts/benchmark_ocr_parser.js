@@ -816,7 +816,11 @@ if (require.main === module) {
   console.log('>>> RUNNING COMPARATIVE OCR PARSER BENCHMARK <<<\n');
   evaluateParser(originalBaselineParse, 'ORIGINAL BASELINE PARSER');
   const { parseOcrResult } = require('../mobile/services/contact-parser.service');
-  evaluateParser(parseOcrResult, 'ENHANCED QUICKBIZ PARSER (mobile/services/contact-parser.service.js)');
+  const enhancedResult = evaluateParser(parseOcrResult, 'ENHANCED QUICKBIZ PARSER (mobile/services/contact-parser.service.js)');
+  if (enhancedResult.overallFields < 105 || enhancedResult.overallFields < enhancedResult.maxPossible) {
+    console.error(`Benchmark gate failed: expected 105/105, got ${enhancedResult.overallFields}/${enhancedResult.maxPossible}`);
+    process.exit(1);
+  }
 }
 
 module.exports = { evaluateParser, TEST_DATASET };

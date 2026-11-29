@@ -3,8 +3,17 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform, } from 'react-native';
 const getBaseUrl = () => {
   const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
-  const defaultUrl = 'https://quickbiz-smart-business-card-scanner-app.onrender.com';
-  const target = envUrl || defaultUrl;
+  const isDev = typeof __DEV__ !== 'undefined' && __DEV__;
+  let target = envUrl;
+  if (!target) {
+    if (isDev) {
+      const devUrl = Platform.OS === 'android' ? 'http://10.0.2.2:5000' : 'http://localhost:5000';
+      console.warn(`[ApiService] EXPO_PUBLIC_API_URL is not set in dev mode. Falling back to ${devUrl}/api`);
+      target = devUrl;
+    } else {
+      target = 'https://quickbiz-smart-business-card-scanner-app.onrender.com';
+    }
+  }
   let normalized = target.replace(/\/+$/, '');
   if (!normalized.endsWith('/api')) {
     normalized = `${normalized}/api`;
@@ -198,7 +207,7 @@ class ApiService {
       })
     });
   }
-  async getContacts(category, query, page, limit) {
+  async getContactsPage(category, query, page, limit) {
     let url = `${BASE_URL}/contacts`;
     const params = new URLSearchParams();
     if (category && category !== 'All') {
@@ -221,7 +230,14 @@ class ApiService {
       method: 'GET',
       headers: this.getHeaders()
     });
-    return data.contacts || [];
+    return {
+      contacts: data.contacts || [],
+      pagination: data.pagination || null
+    };
+  }
+  async getContacts(category, query, page, limit) {
+    const { contacts } = await this.getContactsPage(category, query, page, limit);
+    return contacts;
   }
   async updateContact(id, contactData) {
     const data = await this.request(`${BASE_URL}/contacts/${id}`, {

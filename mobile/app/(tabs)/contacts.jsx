@@ -4,6 +4,7 @@ import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { SearchInput, } from '@/components/ui/SearchInput';
 import { CATEGORIES, } from '@/constants/categories';
 import { Palette, Typography, } from '@/constants/theme';
+import { useDefaultCategory, } from '@/hooks/use-default-category';
 import { useTheme, } from '@/hooks/use-theme';
 import { apiService, } from '@/services/api.service';
 import { contactStore, } from '@/services/contact.store';
@@ -17,6 +18,9 @@ export default function ContactsScreen() {
     colors,
     isDark
   } = useTheme();
+  const {
+    defaultCategory
+  } = useDefaultCategory();
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -80,7 +84,7 @@ export default function ContactsScreen() {
       <TouchableOpacity style={styles.newContactBtn} onPress={() => router.push({
         pathname: '/review',
         params: {
-          category: selectedCategory !== 'All' ? selectedCategory : 'Other'
+          category: selectedCategory !== 'All' ? selectedCategory : defaultCategory
         }
       })} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel="Add new contact">
         <IconSymbol name="plus" size={14} color="#FFFFFF" />
@@ -131,7 +135,7 @@ export default function ContactsScreen() {
     </View> : contacts.length === 0 ? <EmptyState title={searchQuery ? 'No Matching Contacts' : 'No Contacts Yet'} description={searchQuery ? `No contacts found matching "${searchQuery}". Try searching with a different term or category.` : 'Your contact library is empty. Scan a business card or enter details manually to start building your directory.'} actionTitle={searchQuery ? 'Clear Search' : 'Scan Business Card'} onAction={searchQuery ? () => setSearchQuery('') : () => router.push('/(tabs)/scan')} secondaryActionTitle={searchQuery ? undefined : 'Enter Manually'} onSecondaryAction={searchQuery ? undefined : () => router.push({
       pathname: '/review',
       params: {
-        category: 'Other'
+        category: defaultCategory
       }
     })} /> : <FlatList data={contacts} keyExtractor={(item, index) => item.id || index.toString()} contentContainerStyle={styles.listContent} renderItem={({
       item,

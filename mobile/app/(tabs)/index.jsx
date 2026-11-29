@@ -2,6 +2,7 @@ import { ContactRow, } from '@/components/ui/ContactRow';
 import { SunsetStripe, } from '@/components/ui/SunsetStripe';
 import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { BorderRadius, Palette, Typography, } from '@/constants/theme';
+import { useDefaultCategory, } from '@/hooks/use-default-category';
 import { useTheme, } from '@/hooks/use-theme';
 import { apiService, } from '@/services/api.service';
 import { contactStore, } from '@/services/contact.store';
@@ -15,6 +16,9 @@ export default function HomeScreen() {
     colors,
     isDark
   } = useTheme();
+  const {
+    defaultCategory
+  } = useDefaultCategory();
   const [contacts, setContacts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -175,7 +179,7 @@ export default function HomeScreen() {
             }]} onPress={() => router.push({
               pathname: '/review',
               params: {
-                category: 'Other'
+                category: defaultCategory
               }
             })} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Enter contact manually">
               <IconSymbol name="pencil" size={15} color={colors.textPrimary} />

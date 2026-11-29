@@ -213,50 +213,98 @@ export default function ReviewScreen() {
       return false;
     }
   };
-  const handleSave = async () => {
-    if (!validate()) return;
+  const buildContactPayload = nativeId => {
+    const cleanedPhones = phones.filter(p => p.value.trim());
+    const cleanedEmails = emails.filter(e => e.value.trim());
+    const cleanedWebsites = websites.filter(w => w.value.trim());
+    return {
+      id: params.id || undefined,
+      name: name.trim(),
+      company: company.trim(),
+      designation: designation.trim(),
+      officeAddress: officeAddress.trim(),
+      category,
+      nativeContactId: nativeId || undefined,
+      phones: cleanedPhones,
+      emails: cleanedEmails,
+      websites: cleanedWebsites,
+      phone: cleanedPhones.length > 0 ? cleanedPhones[0].value : undefined,
+      email: cleanedEmails.length > 0 ? cleanedEmails[0].value : undefined,
+      website: cleanedWebsites.length > 0 ? cleanedWebsites[0].value : undefined,
+      extractionQualityScore: qualityScore || undefined
+    };
+  };
+  const performSave = async (forceSave = false) => {
     setLoading(true);
     try {
       const isEditing = !!params.id;
       let nativeId = params.nativeContactId || null;
-      if (isEditing && nativeId) {
-        await updateNativeContact(nativeId);
-      } else {
-        const createdId = await saveNativeContact();
-        if (createdId) nativeId = createdId;
-      }
-      const cleanedPhones = phones.filter(p => p.value.trim());
-      const cleanedEmails = emails.filter(e => e.value.trim());
-      const cleanedWebsites = websites.filter(w => w.value.trim());
-      const contactPayload = {
-        id: params.id || undefined,
-        name: name.trim(),
-        company: company.trim(),
-        designation: designation.trim(),
-        officeAddress: officeAddress.trim(),
-        category,
-        nativeContactId: nativeId || undefined,
-        phones: cleanedPhones,
-        emails: cleanedEmails,
-        websites: cleanedWebsites,
-        phone: cleanedPhones.length > 0 ? cleanedPhones[0].value : undefined,
-        email: cleanedEmails.length > 0 ? cleanedEmails[0].value : undefined,
-        website: cleanedWebsites.length > 0 ? cleanedWebsites[0].value : undefined,
-        extractionQualityScore: qualityScore || undefined
-      };
+      const contactPayload = buildContactPayload(nativeId);
       if (isEditing && params.id) {
         await contactStore.updateContact(params.id, contactPayload);
+        if (nativeId) {
+          await updateNativeContact(nativeId);
+        } else {
+          const createdId = await saveNativeContact();
+          if (createdId) {
+            await contactStore.updateContact(params.id, {
+              nativeContactId: createdId
+            });
+          }
+        }
         Alert.alert('Contact Updated', 'Contact information saved successfully.');
-      } else {
-        await contactStore.saveContact(contactPayload);
-        Alert.alert('Contact Saved', 'New business contact added to your directory and phonebook.');
+        router.replace('/(tabs)/contacts');
+        return;
       }
+      const result = await contactStore.saveContact(contactPayload, forceSave);
+      if (result?.duplicate) {
+        const existing = result.existingContact;
+        Alert.alert('Duplicate Contact', result.message || 'A contact with this email or phone number already exists.', [{
+          text: 'Save anyway',
+          onPress: () => performSave(true)
+        }, {
+          text: 'View existing',
+          onPress: () => {
+            if (existing) {
+              router.push({
+                pathname: '/contact-details',
+                params: {
+                  id: existing.id || existing._id || '',
+                  name: existing.name || '',
+                  company: existing.company || '',
+                  phonesJson: JSON.stringify(existing.phones || []),
+                  emailsJson: JSON.stringify(existing.emails || [])
+                }
+              });
+            }
+          }
+        }, {
+          text: 'Cancel',
+          style: 'cancel'
+        }]);
+        return;
+      }
+      if (!result?.success) {
+        Alert.alert('Save Failed', result?.message || 'Unable to save contact details.');
+        return;
+      }
+      const createdId = await saveNativeContact();
+      if (createdId && result.id) {
+        await contactStore.updateContact(result.id, {
+          nativeContactId: createdId
+        });
+      }
+      Alert.alert('Contact Saved', 'New business contact added to your directory and phonebook.');
       router.replace('/(tabs)/contacts');
     } catch (error) {
       Alert.alert('Save Failed', error.message || 'Unable to save contact details.');
     } finally {
       setLoading(false);
     }
+  };
+  const handleSave = async () => {
+    if (!validate()) return;
+    await performSave(false);
   };
   return <SafeAreaView style={[styles.container, {
     backgroundColor: colors.background

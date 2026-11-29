@@ -152,7 +152,7 @@ QuickBiz ensures that network loss never blocks productivity:
 |---|---|---|---|
 | **Mobile Framework** | React Native | `0.81.5` | Cross-platform mobile foundation |
 | **Tooling & Runtime**| Expo SDK | `~54.0.36` | Managed workflow, build tools & native plugins |
-| **Language** | TypeScript | `~5.9.2` | End-to-end static type safety |
+| **Language** | JavaScript / TypeScript | `ES2022` / `^5.5.4` | Mobile client in JS/JSX; backend API in TypeScript |
 | **Navigation** | Expo Router | `~6.0.24` | File-based routing & tab navigation |
 | **Camera** | `expo-camera` | `~17.0.10` | High-resolution viewfinder & image capture |
 | **On-Device OCR** | `expo-mlkit-ocr` | `^0.2.7` | Google ML Kit Text Recognition v2 |
@@ -173,40 +173,57 @@ QuickBiz ensures that network loss never blocks productivity:
 
 ```
 QuickBiz/
-├── mobile/                        # Public React Native / Expo Application
+├── mobile/                        # React Native / Expo Application (JS/JSX)
 │   ├── app/                       # Expo Router file-based screens
 │   │   ├── (tabs)/                # Bottom Tab Navigation
-│   │   │   ├── index.tsx          # Home Dashboard (Stats & Actions)
-│   │   │   ├── scan.tsx           # Camera OCR Scanner
-│   │   │   ├── contacts.tsx       # Contact Directory & Search
-│   │   │   └── settings.tsx       # Profile, Storage & Sync Settings
-│   │   ├── auth.tsx               # Sign In & Sign Up Screen
-│   │   ├── contact-details.tsx    # Single Contact Profile & Actions
-│   │   ├── review.tsx             # OCR Extraction Review & Edit Form
-│   │   ├── onboarding/            # First-run Onboarding Carousel
-│   │   └── permissions/           # Camera & Contacts Permission Setup
+│   │   │   ├── _layout.jsx        # Tab Bar Configuration
+│   │   │   ├── index.jsx          # Home Dashboard (Stats & Actions)
+│   │   │   ├── scan.jsx           # Camera OCR Scanner
+│   │   │   ├── contacts.jsx       # Contact Directory & Search
+│   │   │   └── settings.jsx       # Profile, Storage & Sync Settings
+│   │   ├── _layout.jsx            # Root Navigator & Session Restoration
+│   │   ├── index.jsx              # Splash Gate & Initial Route Selector
+│   │   ├── auth.jsx               # Sign In & Sign Up Screen
+│   │   ├── contact-details.jsx    # Single Contact Profile & Actions
+│   │   ├── review.jsx             # OCR Extraction Review & Edit Form
+│   │   ├── onboarding/index.jsx   # First-run Onboarding Carousel
+│   │   └── permissions/index.jsx  # Camera & Contacts Permission Setup
 │   ├── assets/                    # App icons, splash screens & assets
 │   ├── components/                # Reusable UI Component System
 │   │   └── ui/                    # Editorial Buttons, Badges, Headers, Rows
-│   ├── constants/                 # Theme, Mistral AI Palette & Typography
+│   ├── constants/                 # Theme, Mistral AI Palette & Categories
+│   ├── hooks/                     # Theme & Default Category Hooks
 │   ├── services/                  # Business Logic & Core Services
-│   │   ├── api.service.ts         # REST API Client & Session Manager
-│   │   ├── contact-parser.service.ts # Regex & Keyword Parsing Engine
-│   │   ├── contact.store.ts       # Offline-first AsyncStorage & Sync Store
-│   │   └── ocr.service.ts         # Google ML Kit OCR Wrapper
-│   ├── utils/                     # Normalization helpers & test scenarios
+│   │   ├── api.service.js         # REST API Client & Session Manager
+│   │   ├── contact-parser.service.js # Regex & Keyword Parsing Engine
+│   │   ├── contact.store.js       # Offline-first AsyncStorage & Sync Store
+│   │   └── ocr.service.js         # Google ML Kit OCR Wrapper
+│   ├── utils/                     # Normalization helpers
 │   ├── app.json                   # Expo configuration & native build plugins
 │   ├── eas.json                   # Expo Application Services build profiles
 │   └── package.json               # Mobile dependencies and run scripts
+├── server/                        # Express 5 + TypeScript + Mongoose 9 API
+│   ├── src/
+│   │   ├── config/                # MongoDB connection setup
+│   │   ├── controllers/           # Auth & Contact HTTP controllers
+│   │   ├── middleware/            # JWT auth & payload/ObjectId validators
+│   │   ├── models/                # User & Contact Mongoose schemas
+│   │   ├── routes/                # Express route definitions
+│   │   ├── services/              # Auth & Contact business logic
+│   │   ├── utils/                 # Server-side input normalizers
+│   │   ├── app.ts                 # Security middleware, rate limits, error handler
+│   │   └── server.ts              # Server bootstrap & DB connection
+│   ├── tsconfig.json
+│   └── package.json
+├── scripts/
+│   └── benchmark_ocr_parser.js    # 15-card OCR parser benchmark (105/105 gate)
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                 # Automated CI Pipeline (Lint, Types, Tests)
+│       └── ci.yml                 # Automated CI Pipeline (Typecheck, Lint, Benchmark)
 ├── package.json                   # Workspace root package manifest
 ├── README_SCREENSHOTS.md          # 15-screen UI capture inventory
 └── README.md                      # Project documentation
 ```
-
-> *Note: The `server/` backend directory contains private cloud deployment code and is excluded from the public repository.*
 
 ---
 
@@ -226,23 +243,49 @@ cd QuickBiz-Smart-Business-Card-Scanner-APP
 
 ### 2. Install Dependencies
 ```bash
-# Install mobile dependencies
-cd mobile
-npm install
+# Install backend and mobile dependencies
+npm --prefix server install
+npm --prefix mobile install
 ```
 
 ---
 
 ## 🔑 Environment Configuration
 
-Create a `.env` file in the `mobile/` directory:
+Create a `.env` file in the `server/` directory (see `server/.env.example`):
+
+```env
+PORT=5000
+MONGODB_URI=mongodb+srv://<user>:<password>@cluster.mongodb.net/quickbiz
+JWT_SECRET=your-strong-random-secret
+CORS_ORIGIN=http://localhost:8081
+```
+
+Create a `.env` file in the `mobile/` directory (see `mobile/.env.example`):
 
 ```env
 # URL pointing to your QuickBiz backend REST API
-EXPO_PUBLIC_API_URL=https://your-backend-api.onrender.com/api
+EXPO_PUBLIC_API_URL=http://localhost:5000/api
 ```
 
 > 💡 *For local development with an Android emulator, use `http://10.0.2.2:5000/api`. For an iOS simulator, use `http://localhost:5000/api`.*
+
+---
+
+## 🧪 Verification & CI
+
+Run the automated checks locally (also executed on every `push` and `pull_request` by `.github/workflows/ci.yml`):
+
+```bash
+# Server TypeScript check
+npm --prefix server run build -- --noEmit
+
+# Mobile ESLint check
+npm --prefix mobile run lint
+
+# OCR Parser Benchmark (requires 105/105)
+node scripts/benchmark_ocr_parser.js
+```
 
 ---
 

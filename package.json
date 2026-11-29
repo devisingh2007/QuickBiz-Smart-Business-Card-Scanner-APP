@@ -9,7 +9,9 @@
     "dev:server": "npm --prefix server run dev",
     "build:server": "npm --prefix server run build",
     "android": "npm --prefix mobile run android",
+    "test": "npm --prefix server run build -- --noEmit && npm --prefix mobile run lint && node scripts/benchmark_ocr_parser.js",
     "test:mobile": "npm --prefix mobile test",
+    "test:parser": "node scripts/benchmark_ocr_parser.js",
     "lint:mobile": "npm --prefix mobile run lint"
   }
 }
