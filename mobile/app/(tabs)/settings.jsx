@@ -1,15 +1,17 @@
 import { Avatar, } from '@/components/ui/Avatar';
 import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { CATEGORIES, } from '@/constants/categories';
-import { BorderRadius, Spacing, Typography, } from '@/constants/theme';
+import { BorderRadius, Palette, Spacing, Typography, } from '@/constants/theme';
 import { useTheme, } from '@/hooks/use-theme';
 import { useDefaultCategory, } from '@/hooks/use-default-category';
 import { apiService, } from '@/services/api.service';
 import { contactStore, } from '@/services/contact.store';
+import { exportService, } from '@/services/export.service';
+import { formatStorageSize, imageService, } from '@/services/image.service';
 import Constants from 'expo-constants';
 import { useFocusEffect, useRouter, } from 'expo-router';
 import React, { useCallback, useState, } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View, } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text, TouchableOpacity, View, } from 'react-native';
 import { SafeAreaView, } from 'react-native-safe-area-context';
 export default function SettingsScreen() {
   const router = useRouter();
@@ -28,6 +30,8 @@ export default function SettingsScreen() {
   const [contacts, setContacts] = useState([]);
   const [isCategoryModalVisible, setIsCategoryModalVisible] = useState(false);
   const [isThemeModalVisible, setIsThemeModalVisible] = useState(false);
+  const [saveCardImages, setSaveCardImages] = useState(true);
+  const [imageStorageBytes, setImageStorageBytes] = useState(0);
   const appVersion = Constants.expoConfig?.version || '1.0.0';
   const handleSelectDefaultCategory = async cat => {
     setIsCategoryModalVisible(false);
@@ -78,8 +82,14 @@ export default function SettingsScreen() {
     contactStore.initialize().then(() => {
       setContacts(contactStore.getContacts());
     });
+    imageService.isSaveImagesEnabled().then(setSaveCardImages);
+    imageService.getStorageSizeBytes().then(setImageStorageBytes);
     checkSyncStatus(currentUser);
   }, []));
+  const handleToggleSaveCardImages = async value => {
+    setSaveCardImages(value);
+    await imageService.setSaveImagesEnabled(value);
+  };
   const handleLogout = () => {
     Alert.alert('Log Out?', 'Sign out of this device?', [{
       text: 'Cancel',
@@ -119,6 +129,28 @@ export default function SettingsScreen() {
         }
       }
     }]);
+  };
+  const handleExportCsv = async () => {
+    if (!contacts || contacts.length === 0) {
+      Alert.alert('No Contacts', 'You do not have any saved contacts to export yet.');
+      return;
+    }
+    try {
+      await exportService.shareAllContactsCsv(contacts);
+    } catch (err) {
+      Alert.alert('Export Failed', err.message || 'Unable to export contacts as CSV.');
+    }
+  };
+  const handleExportVCard = async () => {
+    if (!contacts || contacts.length === 0) {
+      Alert.alert('No Contacts', 'You do not have any saved contacts to export yet.');
+      return;
+    }
+    try {
+      await exportService.shareAllContactsVCard(contacts);
+    } catch (err) {
+      Alert.alert('Export Failed', err.message || 'Unable to export contacts as vCard.');
+    }
   };
   const contactCount = contacts.length;
   const storageSizeKB = (JSON.stringify(contacts).length / 1024).toFixed(1);
@@ -375,7 +407,7 @@ export default function SettingsScreen() {
                 <Text style={[styles.rowSubtitle, {
                   color: colors.textSecondary
                 }]}>
-                  Cached offline with high-res scans
+                  Cached offline · Card images {formatStorageSize(imageStorageBytes)}
                 </Text>
               </View>
             </View>
@@ -389,6 +421,90 @@ export default function SettingsScreen() {
               <IconSymbol name="chevron.right" size={15} color={colors.textMuted} />
             </View>
           </View>
+
+          <View style={[styles.rowDivider, {
+            backgroundColor: colors.borderSoft
+          }]} />
+
+          {/* Row 2b: Save card images toggle */}
+          <View style={styles.groupRow}>
+            <View style={styles.rowLeft}>
+              <View style={[styles.rowIconContainer, {
+                backgroundColor: isDark ? colors.surface : '#F7F7F8'
+              }]}>
+                <IconSymbol name="photo.fill" size={17} color={colors.textPrimary} />
+              </View>
+              <View style={styles.rowTextContainer}>
+                <Text style={[styles.rowTitle, {
+                  color: colors.textPrimary
+                }]}>Save card images</Text>
+                <Text style={[styles.rowSubtitle, {
+                  color: colors.textSecondary
+                }]}>
+                  Store compressed thumbnails locally only · {formatStorageSize(imageStorageBytes)} used
+                </Text>
+              </View>
+            </View>
+
+            <Switch value={saveCardImages} onValueChange={handleToggleSaveCardImages} trackColor={{
+              false: isDark ? colors.border : '#D1D5DB',
+              true: Palette.primary
+            }} thumbColor="#FFFFFF" accessibilityLabel="Save card images" />
+          </View>
+
+          <View style={[styles.rowDivider, {
+            backgroundColor: colors.borderSoft
+          }]} />
+
+          {/* Row 3: Export all contacts (CSV) */}
+          <TouchableOpacity style={styles.groupRow} activeOpacity={0.7} onPress={handleExportCsv} accessibilityRole="button" accessibilityLabel="Export all contacts as CSV">
+            <View style={styles.rowLeft}>
+              <View style={[styles.rowIconContainer, {
+                backgroundColor: isDark ? colors.surface : '#F7F7F8'
+              }]}>
+                <IconSymbol name="doc.text" size={17} color={colors.textPrimary} />
+              </View>
+              <View style={styles.rowTextContainer}>
+                <Text style={[styles.rowTitle, {
+                  color: colors.textPrimary
+                }]}>Export all contacts (CSV)</Text>
+                <Text style={[styles.rowSubtitle, {
+                  color: colors.textSecondary
+                }]}>
+                  Spreadsheet-ready export of your full directory
+                </Text>
+              </View>
+            </View>
+
+            <IconSymbol name="square.and.arrow.up" size={15} color={colors.textMuted} />
+          </TouchableOpacity>
+
+          <View style={[styles.rowDivider, {
+            backgroundColor: colors.borderSoft
+          }]} />
+
+          {/* Row 4: Export all (vCard) */}
+          <TouchableOpacity style={styles.groupRow} activeOpacity={0.7} onPress={handleExportVCard} accessibilityRole="button" accessibilityLabel="Export all contacts as vCard">
+            <View style={styles.rowLeft}>
+              <View style={[styles.rowIconContainer, {
+                backgroundColor: isDark ? colors.surface : '#F7F7F8'
+              }]}>
+                <IconSymbol name="square.and.arrow.up" size={17} color={colors.textPrimary} />
+              </View>
+              <View style={styles.rowTextContainer}>
+                <Text style={[styles.rowTitle, {
+                  color: colors.textPrimary
+                }]}>Export all (vCard)</Text>
+                <Text style={[styles.rowSubtitle, {
+                  color: colors.textSecondary
+                }]}>
+                  Universal .vcf bundle for phone address books
+                </Text>
+              </View>
+            </View>
+
+            <IconSymbol name="square.and.arrow.up" size={15} color={colors.textMuted} />
+          </TouchableOpacity>
         </View>
       </View>
 

@@ -4,25 +4,35 @@ import { PrimaryButton, } from '@/components/ui/PrimaryButton';
 import { SunsetStripe, } from '@/components/ui/SunsetStripe';
 import { BorderRadius, Spacing, Typography, } from '@/constants/theme';
 import { getDefaultCategory, useDefaultCategory, } from '@/hooks/use-default-category';
+import { imageService, } from '@/services/image.service';
 import { ocrService, } from '@/services/ocr.service';
+import { parseQrPayload, } from '@/services/qr-parser.service';
 import { CameraView, useCameraPermissions, } from 'expo-camera';
+import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter, } from 'expo-router';
-import React, { useRef, useState, } from 'react';
+import { useFocusEffect, useRouter, } from 'expo-router';
+import React, { useCallback, useRef, useState, } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Platform, StatusBar, StyleSheet, Text, TouchableOpacity, View, } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets, } from 'react-native-safe-area-context';
 export default function ScanScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const cameraRef = useRef(null);
+  const qrScanLockRef = useRef(false);
   const {
     defaultCategory
   } = useDefaultCategory();
   const [permission, requestPermission] = useCameraPermissions();
   const [scanState, setScanState] = useState('scan');
+  const [scanMode, setScanMode] = useState('ocr');
+  const [qrPaused, setQrPaused] = useState(false);
   const [photoUri, setPhotoUri] = useState(null);
   const [flashOn, setFlashOn] = useState(false);
   const isWebPlatform = Platform.OS === 'web';
+  useFocusEffect(useCallback(() => {
+    qrScanLockRef.current = false;
+    setQrPaused(false);
+  }, []));
   const handleEnterManually = async () => {
     const category = (await getDefaultCategory()) || defaultCategory;
     router.push({
@@ -101,6 +111,62 @@ export default function ScanScreen() {
   const toggleFlash = () => {
     setFlashOn(prev => !prev);
   };
+  const toggleQrMode = () => {
+    setScanMode(prev => {
+      const next = prev === 'qr' ? 'ocr' : 'qr';
+      qrScanLockRef.current = false;
+      setQrPaused(false);
+      return next;
+    });
+  };
+  const handleBarcodeScanned = async scanningResult => {
+    if (qrScanLockRef.current || qrPaused || scanMode !== 'qr') {
+      return;
+    }
+    qrScanLockRef.current = true;
+    setQrPaused(true);
+
+    const parsedData = parseQrPayload(scanningResult?.data);
+    if (!parsedData) {
+      Alert.alert('Unsupported QR Code', 'This QR code does not contain recognized contact details (vCard, MECARD, email, phone, or website).', [{
+        text: 'Scan again',
+        onPress: () => {
+          qrScanLockRef.current = false;
+          setQrPaused(false);
+        }
+      }, {
+        text: 'Use camera OCR instead',
+        onPress: () => {
+          qrScanLockRef.current = false;
+          setQrPaused(false);
+          setScanMode('ocr');
+        }
+      }]);
+      return;
+    }
+
+    if (Platform.OS !== 'web') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    }
+
+    const category = (await getDefaultCategory()) || defaultCategory;
+    router.push({
+      pathname: '/review',
+      params: {
+        name: parsedData.name || '',
+        company: parsedData.company || '',
+        designation: parsedData.designation || '',
+        officeAddress: parsedData.officeAddress || '',
+        notes: parsedData.notes || '',
+        phonesJson: JSON.stringify(parsedData.phones || []),
+        emailsJson: JSON.stringify(parsedData.emails || []),
+        websitesJson: JSON.stringify(parsedData.websites || []),
+        extractionQualityScore: String(parsedData.extractionQualityScore || 0),
+        source: 'qr',
+        category
+      }
+    });
+  };
   const handleUsePhoto = async () => {
     if (!photoUri) return;
     setScanState('ocr');
@@ -108,6 +174,13 @@ export default function ScanScreen() {
       const {
         parsedData
       } = await ocrService.processImage(photoUri);
+      let cardImageUri = '';
+      if (await imageService.isSaveImagesEnabled()) {
+        const savedImage = await imageService.saveCardImage(photoUri);
+        if (savedImage) {
+          cardImageUri = savedImage;
+        }
+      }
       const category = (await getDefaultCategory()) || defaultCategory;
       router.push({
         pathname: '/review',
@@ -120,7 +193,10 @@ export default function ScanScreen() {
           emailsJson: JSON.stringify(parsedData.emails || []),
           websitesJson: JSON.stringify(parsedData.websites || []),
           extractionQualityScore: String(parsedData.extractionQualityScore || 0),
-          category
+          category,
+          ...(cardImageUri ? {
+            cardImageUri
+          } : {})
         }
       });
       setPhotoUri(null);
@@ -255,7 +331,9 @@ export default function ScanScreen() {
     {scanState === 'scan' && <View style={styles.scannerBody}>
       {/* Live Camera View */}
       <View style={styles.cameraWrapper}>
-        <CameraView style={StyleSheet.absoluteFill} ref={cameraRef} enableTorch={flashOn} />
+        <CameraView style={StyleSheet.absoluteFill} ref={cameraRef} enableTorch={flashOn} barcodeScannerSettings={scanMode === 'qr' ? {
+        barcodeTypes: ['qr']
+      } : undefined} onBarcodeScanned={scanMode === 'qr' && !qrPaused ? handleBarcodeScanned : undefined} />
 
         {/* Dark Camera Overlay with Detection Frame & Top Controls */}
         <View pointerEvents="box-none" style={styles.cameraOverlay}>
@@ -266,29 +344,38 @@ export default function ScanScreen() {
               <IconSymbol name="xmark" size={16} color="#FFFFFF" />
             </TouchableOpacity>
 
-            {/* Center: On-Device OCR status pill */}
+            {/* Center: Mode status pill */}
             <View style={styles.autoDetectPill}>
-              <IconSymbol name="sparkles" size={13} color="#FA520F" />
-              <Text style={styles.autoDetectText}>ON-DEVICE OCR</Text>
+              <IconSymbol name={scanMode === 'qr' ? 'qrcode.viewfinder' : 'sparkles'} size={13} color="#FA520F" />
+              <Text style={styles.autoDetectText}>{scanMode === 'qr' ? 'QR SCANNER' : 'ON-DEVICE OCR'}</Text>
             </View>
 
-            {/* Right: Flash toggle button */}
-            <TouchableOpacity onPress={toggleFlash} style={[styles.topControlCircle, flashOn && styles.topControlActive]} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel={flashOn ? 'Turn off flash' : 'Turn on flash'}>
-              <IconSymbol name={flashOn ? 'bolt.fill' : 'bolt.slash.fill'} size={16} color={flashOn ? '#FA520F' : '#FFFFFF'} />
-            </TouchableOpacity>
+            {/* Right: QR Mode toggle + Flash toggle */}
+            <View style={styles.topRightControls}>
+              <TouchableOpacity onPress={toggleQrMode} style={[styles.qrTogglePill, scanMode === 'qr' && styles.topControlActive]} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel={scanMode === 'qr' ? 'Switch to Card OCR mode' : 'Switch to QR mode'}>
+                <IconSymbol name="qrcode" size={15} color={scanMode === 'qr' ? '#FA520F' : '#FFFFFF'} />
+                <Text style={[styles.qrToggleText, scanMode === 'qr' && {
+                color: '#FA520F'
+              }]}>QR</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity onPress={toggleFlash} style={[styles.topControlCircle, flashOn && styles.topControlActive]} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel={flashOn ? 'Turn off flash' : 'Turn on flash'}>
+                <IconSymbol name={flashOn ? 'bolt.fill' : 'bolt.slash.fill'} size={16} color={flashOn ? '#FA520F' : '#FFFFFF'} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Status Indicator Pill */}
           <View style={styles.statusPillWrapper}>
             <View style={styles.statusPill}>
               <View style={styles.statusDot} />
-              <Text style={styles.statusPillText}>Hold steady • Align edges inside frame</Text>
+              <Text style={styles.statusPillText}>{scanMode === 'qr' ? 'Point camera at a vCard, MECARD, or contact QR' : 'Hold steady • Align edges inside frame'}</Text>
             </View>
           </View>
 
-          {/* Business Card Detection Frame */}
+          {/* Detection Frame */}
           <View style={styles.viewFinderContainer} pointerEvents="none">
-            <View style={styles.businessCardFrame}>
+            <View style={scanMode === 'qr' ? styles.qrScannerFrame : styles.businessCardFrame}>
               {/* QuickBiz Sunset Orange Corner Accents (#FA520F) */}
               <View style={[styles.cornerBracket, styles.cornerTL]} />
               <View style={[styles.cornerBracket, styles.cornerTR]} />
@@ -300,12 +387,12 @@ export default function ScanScreen() {
           {/* Instructions below frame */}
           <View style={styles.instructionContainer}>
             <Text style={styles.instructionTitle}>
-              Place the business card inside the frame
+              {scanMode === 'qr' ? 'Align QR code inside the square' : 'Place the business card inside the frame'}
             </Text>
             <View style={styles.instructionSubRow}>
               <IconSymbol name="lock.fill" size={12} color="#D0D0D5" />
               <Text style={styles.instructionSubtitle}>
-                Google ML Kit On-Device Recognition • 100% Private
+                {scanMode === 'qr' ? 'Supports vCard, MECARD, URL, Email & Phone QR' : 'Google ML Kit On-Device Recognition • 100% Private'}
               </Text>
             </View>
           </View>
@@ -324,12 +411,18 @@ export default function ScanScreen() {
           <Text style={styles.bottomActionLabel}>Gallery</Text>
         </TouchableOpacity>
 
-        {/* Center Primary Capture Button */}
-        <TouchableOpacity onPress={handleCapture} activeOpacity={0.75} style={styles.shutterOuterRing} accessibilityRole="button" accessibilityLabel="Take business card photo">
-          <View style={styles.shutterInnerDisc}>
-            <IconSymbol name="camera.fill" size={24} color="#FFFFFF" />
-          </View>
-        </TouchableOpacity>
+        {/* Center Primary Capture / QR Mode Toggle Button */}
+        {scanMode === 'qr' ? <TouchableOpacity onPress={toggleQrMode} activeOpacity={0.75} style={styles.shutterOuterRing} accessibilityRole="button" accessibilityLabel="Switch to camera card scan">
+            <View style={[styles.shutterInnerDisc, {
+          backgroundColor: '#252431'
+        }]}>
+              <IconSymbol name="qrcode.viewfinder" size={26} color="#FA520F" />
+            </View>
+          </TouchableOpacity> : <TouchableOpacity onPress={handleCapture} activeOpacity={0.75} style={styles.shutterOuterRing} accessibilityRole="button" accessibilityLabel="Take business card photo">
+            <View style={styles.shutterInnerDisc}>
+              <IconSymbol name="camera.fill" size={24} color="#FFFFFF" />
+            </View>
+          </TouchableOpacity>}
 
         {/* Manual Action */}
         <TouchableOpacity onPress={handleEnterManually} activeOpacity={0.75} style={styles.bottomActionButton} accessibilityRole="button" accessibilityLabel="Enter contact details manually">
@@ -470,6 +563,29 @@ const styles = StyleSheet.create({
     borderColor: '#FA520F',
     backgroundColor: 'rgba(250, 82, 15, 0.15)'
   },
+  topRightControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  qrTogglePill: {
+    height: 38,
+    paddingHorizontal: 10,
+    borderRadius: 19,
+    backgroundColor: '#252431',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    gap: 4
+  },
+  qrToggleText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF'
+  },
   autoDetectPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -526,6 +642,14 @@ const styles = StyleSheet.create({
     maxWidth: 360,
     aspectRatio: 1.586,
     // Standard 3.5" x 2" business card ratio
+    position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  qrScannerFrame: {
+    width: '72%',
+    maxWidth: 260,
+    aspectRatio: 1,
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center'

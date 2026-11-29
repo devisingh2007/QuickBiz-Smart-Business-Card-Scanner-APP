@@ -1,5 +1,5 @@
-import React, { useState, } from 'react';
-import { StyleSheet, View, Text, ScrollView, TouchableOpacity, Alert, KeyboardAvoidingView, Platform, } from 'react-native';
+import React, { useEffect, useState, } from 'react';
+import { StyleSheet, View, Text, TextInput, ScrollView, TouchableOpacity, Alert, KeyboardAvoidingView, Platform, Image, } from 'react-native';
 import { SafeAreaView, } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams, } from 'expo-router';
 import * as Contacts from 'expo-contacts';
@@ -11,8 +11,10 @@ import { SecondaryButton, } from '@/components/ui/SecondaryButton';
 import { Badge, } from '@/components/ui/Badge';
 import { SunsetStripe, } from '@/components/ui/SunsetStripe';
 import { contactStore, } from '@/services/contact.store';
+import { imageService, } from '@/services/image.service';
 import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { CATEGORIES, } from '@/constants/categories';
+import { suggestCategory, } from '@/utils/suggest-category';
 export default function ReviewScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -26,7 +28,85 @@ export default function ReviewScreen() {
   const [company, setCompany] = useState(params.company || '');
   const [designation, setDesignation] = useState(params.designation || '');
   const [officeAddress, setOfficeAddress] = useState(params.officeAddress || '');
-  const [category, setCategory] = useState(params.category || 'Other');
+  const [metAt, setMetAt] = useState(params.metAt || '');
+  const [metDate, setMetDate] = useState(() => {
+    if (typeof params.metDate === 'string' && params.metDate) {
+      return params.metDate.slice(0, 10);
+    }
+    return '';
+  });
+  const [notes, setNotes] = useState(params.notes || '');
+  const cardImageUri = typeof params.cardImageUri === 'string' && params.cardImageUri ? params.cardImageUri : params.id ? contactStore.getContacts().find(c => c.id === params.id)?.cardImageUri || '' : '';
+  const resolvedCardImageUri = imageService.getUri(cardImageUri);
+  const initialDefaultCategory = typeof params.category === 'string' && CATEGORIES.includes(params.category) ? params.category : 'Other';
+  const [category, setCategory] = useState(initialDefaultCategory);
+  const [hasUserSelectedCategory, setHasUserSelectedCategory] = useState(() => Boolean(params.id));
+  const [suggestionDismissed, setSuggestionDismissed] = useState(false);
+  const [suggestedCategory, setSuggestedCategory] = useState(null);
+  useEffect(() => {
+    if (params.id || hasUserSelectedCategory || suggestionDismissed) {
+      return;
+    }
+    const suggestion = suggestCategory(designation, company);
+    if (suggestion) {
+      setCategory(suggestion);
+      setSuggestedCategory(suggestion);
+    } else {
+      setCategory(initialDefaultCategory);
+      setSuggestedCategory(null);
+    }
+  }, [params.id, hasUserSelectedCategory, suggestionDismissed, designation, company, initialDefaultCategory]);
+  const handleSelectCategory = cat => {
+    setHasUserSelectedCategory(true);
+    setSuggestedCategory(null);
+    setCategory(cat);
+  };
+  const handleDismissSuggestion = () => {
+    setSuggestionDismissed(true);
+    setSuggestedCategory(null);
+    setCategory(initialDefaultCategory);
+  };
+  const [tags, setTags] = useState(() => {
+    if (params.tagsJson) {
+      try {
+        const parsed = JSON.parse(params.tagsJson);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(t => typeof t === 'string' && t.trim()).map(t => t.trim().toLowerCase());
+        }
+      } catch {}
+    }
+    return [];
+  });
+  const [tagInput, setTagInput] = useState('');
+  const [tagError, setTagError] = useState('');
+  const handleAddTag = () => {
+    const cleaned = tagInput.trim().toLowerCase();
+    if (!cleaned) {
+      setTagInput('');
+      setTagError('');
+      return;
+    }
+    if (cleaned.length > 30) {
+      setTagError('Each tag must be 30 characters or fewer');
+      return;
+    }
+    if (tags.length >= 10) {
+      setTagError('Maximum 10 tags allowed per contact');
+      return;
+    }
+    if (tags.includes(cleaned)) {
+      setTagInput('');
+      setTagError('');
+      return;
+    }
+    setTags([...tags, cleaned]);
+    setTagInput('');
+    setTagError('');
+  };
+  const handleRemoveTag = tagToRemove => {
+    setTags(tags.filter(t => t !== tagToRemove));
+    setTagError('');
+  };
 
   // Load and format multi-value parameter arrays
   const [phones, setPhones] = useState(() => {
@@ -97,6 +177,19 @@ export default function ReviewScreen() {
         tempErrors[`email_${idx}`] = 'Please enter a valid email address';
       }
     });
+    if (metAt.length > 200) {
+      tempErrors.metAt = 'Event or place must be 200 characters or fewer';
+    }
+    if (notes.length > 2000) {
+      tempErrors.notes = 'Notes must be 2000 characters or fewer';
+    }
+    const trimmedDate = metDate.trim();
+    if (trimmedDate) {
+      const d = new Date(trimmedDate);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate) || Number.isNaN(d.getTime()) || !d.toISOString().startsWith(trimmedDate)) {
+        tempErrors.metDate = 'Enter a valid date as YYYY-MM-DD';
+      }
+    }
     setErrors(tempErrors);
     return Object.keys(tempErrors).length === 0;
   };
@@ -217,13 +310,21 @@ export default function ReviewScreen() {
     const cleanedPhones = phones.filter(p => p.value.trim());
     const cleanedEmails = emails.filter(e => e.value.trim());
     const cleanedWebsites = websites.filter(w => w.value.trim());
+    const trimmedDate = metDate.trim();
+    const isEditing = !!params.id;
     return {
       id: params.id || undefined,
       name: name.trim(),
       company: company.trim(),
       designation: designation.trim(),
       officeAddress: officeAddress.trim(),
+      notes: isEditing ? notes.trim() : notes.trim() || undefined,
+      metAt: isEditing ? metAt.trim() : metAt.trim() || undefined,
+      metDate: trimmedDate ? new Date(trimmedDate).toISOString() : isEditing ? null : undefined,
       category,
+      tags,
+      source: typeof params.source === 'string' && params.source ? params.source : undefined,
+      cardImageUri: cardImageUri || undefined,
       nativeContactId: nativeId || undefined,
       phones: cleanedPhones,
       emails: cleanedEmails,
@@ -335,17 +436,45 @@ export default function ReviewScreen() {
           backgroundColor: isDark ? colors.card : colors.surfaceCream,
           borderColor: isDark ? colors.cardBorder : colors.borderBeige
         }]}>
+            {resolvedCardImageUri ? <View style={styles.cardThumbPreviewContainer}>
+                <Image source={{
+              uri: resolvedCardImageUri
+            }} style={[styles.cardThumbPreview, {
+              borderColor: isDark ? colors.border : colors.borderHairline
+            }]} resizeMode="cover" />
+                <Text style={[styles.cardThumbCaption, {
+              color: colors.textMuted
+            }]}>
+                  Scanned Card Thumbnail (Stored On-Device Only)
+                </Text>
+              </View> : null}
+
             {/* Category Selector */}
             <View style={styles.categorySection}>
-              <Text style={[styles.fieldGroupLabel, {
-              color: colors.textPrimary
-            }]}>
-                CATEGORY TAG
-              </Text>
+              <View style={styles.categoryHeaderRow}>
+                <Text style={[styles.fieldGroupLabel, {
+                color: colors.textPrimary,
+                marginBottom: 0
+              }]}>
+                  CATEGORY TAG
+                </Text>
+                {suggestedCategory && <TouchableOpacity onPress={handleDismissSuggestion} activeOpacity={0.7} style={[styles.suggestedHintPill, {
+                backgroundColor: isDark ? colors.surface : '#FFFFFF',
+                borderColor: Palette.primary
+              }]} accessibilityRole="button" accessibilityLabel="Dismiss suggested category">
+                    <IconSymbol name="sparkles" size={11} color={Palette.primary} />
+                    <Text style={[styles.suggestedHintText, {
+                  color: Palette.primary
+                }]}>
+                      Suggested: {suggestedCategory}
+                    </Text>
+                    <IconSymbol name="xmark" size={11} color={colors.textMuted} />
+                  </TouchableOpacity>}
+              </View>
               <View style={styles.categoryChips}>
                 {categories.map(cat => {
                 const isSelected = category === cat;
-                return <TouchableOpacity key={cat} onPress={() => setCategory(cat)} activeOpacity={0.7} style={[styles.categoryChip, isSelected ? {
+                return <TouchableOpacity key={cat} onPress={() => handleSelectCategory(cat)} activeOpacity={0.7} style={[styles.categoryChip, isSelected ? {
                   backgroundColor: Palette.primary,
                   borderColor: Palette.primary
                 } : {
@@ -362,6 +491,56 @@ export default function ReviewScreen() {
                     </TouchableOpacity>;
               })}
               </View>
+            </View>
+
+            {/* Custom Tags */}
+            <View style={styles.categorySection}>
+              <View style={styles.multiHeaderRow}>
+                <Text style={[styles.fieldGroupLabel, {
+                color: colors.textPrimary,
+                marginBottom: 0
+              }]}>
+                  CUSTOM TAGS ({tags.length}/10)
+                </Text>
+              </View>
+              <View style={styles.tagInputRow}>
+                <View style={{
+                flex: 1
+              }}>
+                  <InputField placeholder="e.g. vip, saas, keynote" value={tagInput} onChangeText={val => {
+                  setTagInput(val);
+                  if (tagError) setTagError('');
+                }} error={tagError} maxLength={30} autoCapitalize="none" autoCorrect={false} returnKeyType="done" onSubmitEditing={handleAddTag} containerStyle={{
+                  marginBottom: 0
+                }} leftIcon={<IconSymbol name="tag" size={16} color={colors.textMuted} />} />
+                </View>
+                <TouchableOpacity onPress={handleAddTag} style={[styles.addTagBtn, {
+                backgroundColor: colors.surface,
+                borderColor: colors.border
+              }]} accessibilityRole="button" accessibilityLabel="Add tag">
+                  <Text style={[styles.addTagBtnText, {
+                  color: Palette.primary
+                }]}>Add</Text>
+                </TouchableOpacity>
+              </View>
+              {tags.length > 0 && <View style={styles.customTagsChips}>
+                  {tags.map(tag => <View key={tag} style={[styles.customTagChip, {
+                  backgroundColor: isDark ? colors.surface : '#FFFFFF',
+                  borderColor: isDark ? colors.border : colors.borderBeige
+                }]}>
+                      <Text style={[styles.customTagText, {
+                    color: colors.textPrimary
+                  }]}>#{tag}</Text>
+                      <TouchableOpacity onPress={() => handleRemoveTag(tag)} hitSlop={{
+                    top: 6,
+                    bottom: 6,
+                    left: 6,
+                    right: 6
+                  }} accessibilityRole="button" accessibilityLabel={`Remove tag ${tag}`}>
+                        <IconSymbol name="xmark" size={12} color={colors.textMuted} />
+                      </TouchableOpacity>
+                    </View>)}
+                </View>}
             </View>
 
             {/* Basic Information */}
@@ -469,6 +648,51 @@ export default function ReviewScreen() {
             </Text>
 
             <InputField label="Office Address" placeholder="e.g. 15 Boulevard Poissonnière, 75002 Paris" value={officeAddress} onChangeText={setOfficeAddress} autoCapitalize="sentences" leftIcon={<IconSymbol name="location.fill" size={16} color={colors.textMuted} />} />
+
+            {/* Context & Notes */}
+            <Text style={[styles.fieldGroupLabel, {
+            color: colors.textPrimary,
+            marginTop: Spacing.sm
+          }]}>
+              CONTEXT & NOTES
+            </Text>
+
+            <InputField label="Met At (Event / Place)" placeholder="e.g. SaaStr Annual, San Francisco" value={metAt} onChangeText={setMetAt} maxLength={200} error={errors.metAt} autoCapitalize="sentences" leftIcon={<IconSymbol name="location.fill" size={16} color={colors.textMuted} />} />
+
+            <View style={styles.multiRowWrapper}>
+              <View style={{
+              flex: 1
+            }}>
+                <InputField label="Date Met (YYYY-MM-DD)" placeholder="e.g. 2026-11-29" value={metDate} onChangeText={setMetDate} maxLength={10} error={errors.metDate} keyboardType="numbers-and-punctuation" leftIcon={<IconSymbol name="calendar" size={16} color={colors.textMuted} />} />
+              </View>
+              <TouchableOpacity onPress={() => setMetDate(new Date().toISOString().slice(0, 10))} style={[styles.todayBtn, {
+              backgroundColor: colors.surface,
+              borderColor: colors.border
+            }]} accessibilityRole="button" accessibilityLabel="Fill today's date">
+                <Text style={[styles.todayBtnText, {
+                color: Palette.primary
+              }]}>Today</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.notesContainer}>
+              <View style={styles.notesLabelRow}>
+                <Text style={[styles.notesLabel, {
+                color: colors.textSecondary
+              }]}>Notes</Text>
+                <Text style={[styles.notesCounter, {
+                color: colors.textMuted
+              }]}>{notes.length}/2000</Text>
+              </View>
+              <TextInput multiline numberOfLines={4} maxLength={2000} placeholder="Add follow-up context, conversation topics, or reminders..." placeholderTextColor={colors.inputPlaceholder} value={notes} onChangeText={setNotes} textAlignVertical="top" style={[styles.notesInput, {
+              backgroundColor: colors.inputBackground,
+              borderColor: errors.notes ? Palette.error : colors.inputBorder,
+              color: colors.textPrimary
+            }]} />
+              {errors.notes && <Text style={[styles.notesError, {
+              color: colors.error
+            }]}>{errors.notes}</Text>}
+            </View>
           </View>
 
           {/* Action Buttons */}
@@ -520,6 +744,42 @@ const styles = StyleSheet.create({
   categorySection: {
     marginBottom: Spacing.lg
   },
+  categoryHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    gap: 8
+  },
+  suggestedHintPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1
+  },
+  suggestedHintText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 11,
+    fontWeight: '600'
+  },
+  cardThumbPreviewContainer: {
+    marginBottom: 16
+  },
+  cardThumbPreview: {
+    width: '100%',
+    height: 120,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    backgroundColor: '#111111'
+  },
+  cardThumbCaption: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 11,
+    marginTop: 6
+  },
   fieldGroupLabel: {
     ...Typography.microUppercase,
     marginBottom: 10
@@ -538,6 +798,43 @@ const styles = StyleSheet.create({
   categoryChipText: {
     ...Typography.bodySm,
     fontSize: 12
+  },
+  tagInputRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginTop: 6
+  },
+  addTagBtn: {
+    height: 48,
+    paddingHorizontal: 14,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  addTagBtnText: {
+    ...Typography.bodySmMedium,
+    fontSize: 13
+  },
+  customTagsChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10
+  },
+  customTagChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1
+  },
+  customTagText: {
+    ...Typography.caption,
+    fontWeight: '500'
   },
   multiHeaderRow: {
     flexDirection: 'row',
@@ -567,6 +864,51 @@ const styles = StyleSheet.create({
     height: 46,
     alignItems: 'center',
     justifyContent: 'center'
+  },
+  todayBtn: {
+    height: 48,
+    marginTop: 23,
+    paddingHorizontal: 14,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  todayBtnText: {
+    ...Typography.bodySmMedium,
+    fontSize: 12
+  },
+  notesContainer: {
+    marginBottom: 8
+  },
+  notesLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6
+  },
+  notesLabel: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 13,
+    fontWeight: '500'
+  },
+  notesCounter: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 11
+  },
+  notesInput: {
+    minHeight: 96,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    padding: 12,
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 14,
+    lineHeight: 20
+  },
+  notesError: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    marginTop: 4
   },
   buttonContainer: {
     flexDirection: 'row',
