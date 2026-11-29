@@ -86,7 +86,7 @@ export const validateLogin = (req: Request, res: Response, next: NextFunction): 
 
 export const validateContactPayload = (req: Request, res: Response, next: NextFunction): void => {
   const isUpdate = req.method === 'PATCH' || req.method === 'PUT';
-  const { name, phones, emails, company, designation, officeAddress, websites, category } = req.body;
+  const { name, phones, emails, company, designation, officeAddress, websites, category, notes, metAt, metDate, isFavorite, tags, source, reminderAt, reminderNote } = req.body;
 
   // Name check
   if (!isUpdate || name !== undefined) {
@@ -157,11 +157,11 @@ export const validateContactPayload = (req: Request, res: Response, next: NextFu
     }
   }
 
-  // Company, designation, officeAddress checks
-  const checkStringOpt = (val: any, label: string): boolean => {
+  // Company, designation, officeAddress, metAt, notes, metDate checks
+  const checkStringOpt = (val: any, label: string, maxLen = 200): boolean => {
     if (val !== undefined && val !== null) {
-      if (typeof val !== 'string' || val.length > 200) {
-        res.status(400).json({ success: false, message: `${label} must be a string under 200 characters.` });
+      if (typeof val !== 'string' || val.length > maxLen) {
+        res.status(400).json({ success: false, message: `${label} must be a string under ${maxLen} characters.` });
         return false;
       }
     }
@@ -171,6 +171,28 @@ export const validateContactPayload = (req: Request, res: Response, next: NextFu
   if (!checkStringOpt(company, 'Company')) return;
   if (!checkStringOpt(designation, 'Designation')) return;
   if (!checkStringOpt(officeAddress, 'Office Address')) return;
+  if (!checkStringOpt(metAt, 'Met At')) return;
+  if (!checkStringOpt(notes, 'Notes', 2000)) return;
+  if (!checkStringOpt(reminderNote, 'Reminder note', 200)) return;
+
+  const checkIsoDateOpt = (val: any, label: string): boolean => {
+    if (val === undefined || val === null || val === '') return true;
+    if (typeof val !== 'string') {
+      res.status(400).json({ success: false, message: `${label} must be a valid ISO date string.` });
+      return false;
+    }
+    const trimmedDate = val.trim();
+    const parsedDate = new Date(trimmedDate);
+    const isIsoLike = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(trimmedDate);
+    if (!isIsoLike || Number.isNaN(parsedDate.getTime()) || (/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate) && !parsedDate.toISOString().startsWith(trimmedDate))) {
+      res.status(400).json({ success: false, message: `${label} must be a valid ISO date.` });
+      return false;
+    }
+    return true;
+  };
+
+  if (!checkIsoDateOpt(metDate, 'Met date')) return;
+  if (!checkIsoDateOpt(reminderAt, 'Reminder date')) return;
 
   // Category check
   if (category !== undefined) {
@@ -205,6 +227,36 @@ export const validateSearchParams = (req: Request, res: Response, next: NextFunc
   if (category !== undefined && category !== '') {
     if (typeof category !== 'string' || !VALID_CATEGORIES.includes(category)) {
       res.status(400).json({ success: false, message: 'Category parameter is invalid.' });
+      return;
+    }
+  }
+
+  if (isFavorite !== undefined && typeof isFavorite !== 'boolean') {
+    res.status(400).json({ success: false, message: 'isFavorite must be a boolean.' });
+    return;
+  }
+
+  if (tags !== undefined) {
+    if (!Array.isArray(tags)) {
+      res.status(400).json({ success: false, message: 'Tags must be an array.' });
+      return;
+    }
+    if (tags.length > 10) {
+      res.status(400).json({ success: false, message: 'A contact cannot have more than 10 tags.' });
+      return;
+    }
+    for (let i = 0; i < tags.length; i++) {
+      const t = tags[i];
+      if (typeof t !== 'string' || t.trim().length === 0 || t.trim().length > 30) {
+        res.status(400).json({ success: false, message: `Tag at index ${i} must be between 1 and 30 characters.` });
+        return;
+      }
+    }
+  }
+
+  if (source !== undefined && source !== null) {
+    if (typeof source !== 'string' || !['business_card', 'qr', 'manual'].includes(source)) {
+      res.status(400).json({ success: false, message: 'Invalid contact source.' });
       return;
     }
   }
