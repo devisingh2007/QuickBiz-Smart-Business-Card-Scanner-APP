@@ -97,6 +97,14 @@ const contactSchema = new Schema(
       type: [String],
       default: [],
     },
+    reminderAt: {
+      type: Date,
+    },
+    reminderNote: {
+      type: String,
+      trim: true,
+      maxlength: [200, 'Reminder note cannot exceed 200 characters'],
+    },
   },
   {
     timestamps: true,

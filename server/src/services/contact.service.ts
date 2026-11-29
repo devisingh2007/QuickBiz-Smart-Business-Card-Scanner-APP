@@ -19,6 +19,8 @@ export class ContactService {
     'metDate',
     'isFavorite',
     'tags',
+    'reminderAt',
+    'reminderNote',
   ] as const;
 
   // Normalize legacy inputs (e.g. phone, email, website as strings) into structured arrays
@@ -71,6 +73,10 @@ export class ContactService {
       normalized.metDate = null;
     }
 
+    if (normalized.reminderAt === '') {
+      normalized.reminderAt = null;
+    }
+
     if (Array.isArray(normalized.tags)) {
       const seen = new Set<string>();
       normalized.tags = normalized.tags
@@ -87,7 +93,7 @@ export class ContactService {
 
   public static async createContact(userId: string, body: any) {
     const normalizedBody = this.normalizeInputFields(body);
-    const { name, phones, emails, company, designation, officeAddress, websites, category, nativeContactId, forceSave, extractionQualityScore, notes, metAt, metDate, isFavorite, tags, source } = normalizedBody;
+    const { name, phones, emails, company, designation, officeAddress, websites, category, nativeContactId, forceSave, extractionQualityScore, notes, metAt, metDate, isFavorite, tags, source, reminderAt, reminderNote } = normalizedBody;
 
     if (!name) {
       const err: any = new Error('Name is required');
@@ -149,6 +155,8 @@ export class ContactService {
       metDate: metDate || undefined,
       isFavorite: Boolean(isFavorite),
       tags: tags || [],
+      reminderAt: reminderAt || undefined,
+      reminderNote,
     });
 
     return contact;

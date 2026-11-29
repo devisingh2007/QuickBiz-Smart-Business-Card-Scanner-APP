@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, } from 'react';
-import { StyleSheet, View, Text, ScrollView, TouchableOpacity, Alert, Image, Modal, Pressable, } from 'react-native';
+import { StyleSheet, View, Text, ScrollView, TouchableOpacity, Alert, Image, Modal, Pressable, Dimensions, Platform, TextInput, } from 'react-native';
 import { SafeAreaView, } from 'react-native-safe-area-context';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRouter, useLocalSearchParams, } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
@@ -11,10 +12,12 @@ import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { Badge, } from '@/components/ui/Badge';
 import { Avatar, } from '@/components/ui/Avatar';
 import { DangerButton, } from '@/components/ui/DangerButton';
+import { PrimaryButton, } from '@/components/ui/PrimaryButton';
 import { SecondaryButton, } from '@/components/ui/SecondaryButton';
 import { contactStore, } from '@/services/contact.store';
 import { exportService, } from '@/services/export.service';
 import { imageService, } from '@/services/image.service';
+import { reminderService, } from '@/services/reminder.service';
 export default function ContactDetailsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -129,12 +132,31 @@ export default function ContactDetailsScreen() {
   const [isFavorite, setIsFavorite] = useState(() => Boolean(storedContact?.isFavorite || params.isFavorite === 'true'));
   const [cardImageUri, setCardImageUri] = useState(() => (typeof params.cardImageUri === 'string' && params.cardImageUri ? params.cardImageUri : storedContact?.cardImageUri || ''));
   const [isImageModalVisible, setIsImageModalVisible] = useState(false);
+  const [reminderAt, setReminderAt] = useState(() => storedContact?.reminderAt || (typeof params.reminderAt === 'string' ? params.reminderAt : '') || '');
+  const [reminderNote, setReminderNote] = useState(() => storedContact?.reminderNote || (typeof params.reminderNote === 'string' ? params.reminderNote : '') || '');
+  const [notificationId, setNotificationId] = useState(() => storedContact?.notificationId || '');
+  const [isReminderModalVisible, setIsReminderModalVisible] = useState(false);
+  const [draftReminderNote, setDraftReminderNote] = useState('');
+  const [customDate, setCustomDate] = useState(() => reminderService.computeQuickReminderDate('tomorrow_9am'));
+  const [customDateSelected, setCustomDateSelected] = useState(false);
+  const [androidPickerStep, setAndroidPickerStep] = useState(null);
+  const [reminderSaving, setReminderSaving] = useState(false);
   const resolvedCardImageUri = useMemo(() => imageService.getUri(cardImageUri), [cardImageUri]);
+  const isOverdue = useMemo(() => reminderService.isReminderOverdue(reminderAt), [reminderAt]);
   useEffect(() => {
     if (storedContact) {
       setIsFavorite(Boolean(storedContact.isFavorite));
       if (storedContact.cardImageUri !== undefined) {
         setCardImageUri(storedContact.cardImageUri || '');
+      }
+      if (storedContact.reminderAt !== undefined) {
+        setReminderAt(storedContact.reminderAt || '');
+      }
+      if (storedContact.reminderNote !== undefined) {
+        setReminderNote(storedContact.reminderNote || '');
+      }
+      if (storedContact.notificationId !== undefined) {
+        setNotificationId(storedContact.notificationId || '');
       }
     }
   }, [storedContact]);
@@ -318,6 +340,96 @@ export default function ContactDetailsScreen() {
       }
     }]);
   };
+  const openReminderModal = () => {
+    const initialDate = reminderAt && !reminderService.isReminderOverdue(reminderAt)
+      ? new Date(reminderAt)
+      : reminderService.computeQuickReminderDate('tomorrow_9am');
+    setDraftReminderNote(reminderNote || '');
+    setCustomDate(initialDate);
+    setCustomDateSelected(Platform.OS === 'ios');
+    setAndroidPickerStep(null);
+    setIsReminderModalVisible(true);
+  };
+  const scheduleWithDate = async targetDate => {
+    if (!id) return;
+    setReminderSaving(true);
+    try {
+      const result = await reminderService.scheduleContactReminder({
+        id,
+        name,
+        company,
+        notificationId
+      }, targetDate, draftReminderNote);
+      await contactStore.updateContact(id, {
+        reminderAt: result.reminderAt,
+        reminderNote: result.reminderNote,
+        notificationId: result.notificationId
+      });
+      setReminderAt(result.reminderAt);
+      setReminderNote(result.reminderNote);
+      setNotificationId(result.notificationId);
+      setIsReminderModalVisible(false);
+      Alert.alert('Follow-up Scheduled', `You will be reminded on ${reminderService.formatReminderDate(result.reminderAt)}.`);
+    } catch (err) {
+      if (err?.code === 'PERMISSION_DENIED') {
+        Alert.alert('Notifications Disabled', 'Please enable notification permissions in device settings to receive follow-up reminders.', [{
+          text: 'Cancel',
+          style: 'cancel'
+        }, {
+          text: 'Open Settings',
+          onPress: () => Linking.openSettings()
+        }]);
+      } else {
+        Alert.alert('Reminder Error', err?.message || 'Unable to schedule follow-up reminder.');
+      }
+    } finally {
+      setReminderSaving(false);
+    }
+  };
+  const handleClearReminder = () => {
+    if (!id || !reminderAt) return;
+    Alert.alert('Clear Reminder', 'Remove the scheduled follow-up reminder for this contact?', [{
+      text: 'Cancel',
+      style: 'cancel'
+    }, {
+      text: 'Clear Reminder',
+      style: 'destructive',
+      onPress: async () => {
+        await reminderService.cancelNotification(notificationId);
+        await contactStore.updateContact(id, {
+          reminderAt: null,
+          reminderNote: '',
+          notificationId: ''
+        });
+        setReminderAt('');
+        setReminderNote('');
+        setNotificationId('');
+      }
+    }]);
+  };
+  const handleCustomPickerChange = (event, selectedDate) => {
+    if (Platform.OS === 'android') {
+      if (event.type === 'dismissed' || !selectedDate) {
+        setAndroidPickerStep(null);
+        return;
+      }
+      if (androidPickerStep === 'date') {
+        const merged = new Date(selectedDate);
+        merged.setHours(customDate.getHours(), customDate.getMinutes(), 0, 0);
+        setCustomDate(merged);
+        setAndroidPickerStep('time');
+      } else if (androidPickerStep === 'time') {
+        const merged = new Date(customDate);
+        merged.setHours(selectedDate.getHours(), selectedDate.getMinutes(), 0, 0);
+        setCustomDate(merged);
+        setCustomDateSelected(true);
+        setAndroidPickerStep(null);
+      }
+    } else if (selectedDate) {
+      setCustomDate(selectedDate);
+      setCustomDateSelected(true);
+    }
+  };
   const handleDelete = () => {
     Alert.alert('Delete Contact', `Are you sure you want to delete ${name}? This will remove the record from QuickBiz and your local address book.`, [{
       text: 'Cancel',
@@ -405,6 +517,35 @@ export default function ContactDetailsScreen() {
           {tags.length > 0 && <View style={styles.tagsRow}>
               {tags.map(tag => <Badge key={tag} label={`#${tag}`} variant="neutral" size="sm" />)}
             </View>}
+
+          {resolvedCardImageUri ? <View style={[styles.cardImageWrapper, {
+          borderColor: isDark ? colors.border : colors.borderSoft,
+          backgroundColor: colors.card
+        }]}>
+              <TouchableOpacity activeOpacity={0.85} onPress={() => setIsImageModalVisible(true)} accessibilityRole="button" accessibilityLabel="View scanned business card full screen">
+                <Image source={{
+              uri: resolvedCardImageUri
+            }} style={styles.cardThumbnail} resizeMode="cover" />
+              </TouchableOpacity>
+              {id ? <View style={styles.cardImageActions}>
+                  <TouchableOpacity style={[styles.cardImageActionBtn, {
+              borderColor: isDark ? colors.border : colors.borderSoft
+            }]} onPress={handleReplaceImage} accessibilityRole="button" accessibilityLabel="Replace card image">
+                    <IconSymbol name="photo.on.rectangle" size={13} color={colors.textPrimary} />
+                    <Text style={[styles.cardImageActionText, {
+                color: colors.textPrimary
+              }]}>Replace image</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.cardImageActionBtn, {
+              borderColor: isDark ? colors.border : colors.borderSoft
+            }]} onPress={handleRemoveImage} accessibilityRole="button" accessibilityLabel="Remove card image">
+                    <IconSymbol name="trash.fill" size={13} color={Palette.error} />
+                    <Text style={[styles.cardImageActionText, {
+                color: Palette.error
+              }]}>Remove image</Text>
+                  </TouchableOpacity>
+                </View> : null}
+            </View> : null}
         </View>
 
         {/* Quick Action Shortcuts (Mistral Cream/Dark Tiles with 8px radius) */}
@@ -660,12 +801,173 @@ export default function ContactDetailsScreen() {
               </TouchableOpacity> : null}
           </View>}
 
+        {/* FOLLOW-UP REMINDER SECTION */}
+        {id ? <View style={styles.section}>
+            <Text style={[styles.sectionHeader, {
+          color: colors.textMuted
+        }]}>FOLLOW-UP REMINDER</Text>
+
+            {reminderAt ? <View style={[styles.reminderCard, {
+          backgroundColor: colors.card,
+          borderColor: isOverdue ? Palette.primary : colors.cardBorder
+        }]}>
+                <View style={styles.reminderCardTop}>
+                  <View style={styles.reminderInfoRow}>
+                    <IconSymbol name={isOverdue ? 'bell.badge.fill' : 'bell.fill'} size={17} color={Palette.primary} />
+                    <View style={{
+                flex: 1
+              }}>
+                      <View style={styles.reminderTitleRow}>
+                        <Text style={[styles.fieldValue, {
+                    color: colors.textPrimary
+                  }]}>
+                          {reminderService.formatReminderDate(reminderAt)}
+                        </Text>
+                        {isOverdue ? <Badge label="Overdue" variant="orange" size="sm" /> : null}
+                      </View>
+                      {reminderNote ? <Text style={[styles.reminderNoteText, {
+                  color: colors.textSecondary
+                }]}>{reminderNote}</Text> : null}
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.reminderActionRow}>
+                  <TouchableOpacity style={[styles.cardImageActionBtn, {
+              borderColor: isDark ? colors.border : colors.borderSoft
+            }]} onPress={openReminderModal} accessibilityRole="button" accessibilityLabel="Edit follow-up reminder">
+                    <IconSymbol name="pencil" size={13} color={colors.textPrimary} />
+                    <Text style={[styles.cardImageActionText, {
+                color: colors.textPrimary
+              }]}>Edit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.cardImageActionBtn, {
+              borderColor: isDark ? colors.border : colors.borderSoft
+            }]} onPress={handleClearReminder} accessibilityRole="button" accessibilityLabel="Clear follow-up reminder">
+                    <IconSymbol name="bell.slash.fill" size={13} color={Palette.error} />
+                    <Text style={[styles.cardImageActionText, {
+                color: Palette.error
+              }]}>Clear</Text>
+                  </TouchableOpacity>
+                </View>
+              </View> : <TouchableOpacity style={[styles.setReminderRow, {
+          backgroundColor: colors.card,
+          borderColor: colors.cardBorder
+        }]} onPress={openReminderModal} accessibilityRole="button" accessibilityLabel="Set follow-up reminder">
+                <View style={styles.reminderInfoRow}>
+                  <IconSymbol name="bell.fill" size={17} color={Palette.primary} />
+                  <Text style={[styles.fieldValue, {
+              color: colors.textPrimary
+            }]}>Set follow-up reminder</Text>
+                </View>
+                <IconSymbol name="chevron.right" size={14} color={colors.textMuted} />
+              </TouchableOpacity>}
+          </View> : null}
+
         {/* Share & Delete Actions */}
         <View style={styles.actionsSection}>
           <SecondaryButton title="Share as vCard" onPress={handleShareVCard} variant="cream" icon={<IconSymbol name="square.and.arrow.up" size={16} color={colors.textPrimary} />} />
           <DangerButton title="Delete Contact" onPress={handleDelete} variant="subtle" icon={<IconSymbol name="trash.fill" size={15} color={Palette.error} />} />
         </View>
       </ScrollView>
+
+      <Modal visible={isImageModalVisible} transparent animationType="fade" onRequestClose={() => setIsImageModalVisible(false)}>
+        <View style={styles.imageModalBackdrop}>
+          <Pressable style={styles.imageModalCloseBtn} onPress={() => setIsImageModalVisible(false)} accessibilityRole="button" accessibilityLabel="Close card preview">
+            <IconSymbol name="xmark" size={20} color="#FFFFFF" />
+          </Pressable>
+          <ScrollView contentContainerStyle={styles.imageModalZoomContent} maximumZoomScale={4} minimumZoomScale={1} showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} centerContent>
+            {resolvedCardImageUri ? <Image source={{
+            uri: resolvedCardImageUri
+          }} style={styles.imageModalFull} resizeMode="contain" /> : null}
+          </ScrollView>
+        </View>
+      </Modal>
+
+      <Modal visible={isReminderModalVisible} transparent animationType="slide" onRequestClose={() => setIsReminderModalVisible(false)}>
+        <View style={styles.reminderModalBackdrop}>
+          <View style={[styles.reminderModalCard, {
+          backgroundColor: colors.card,
+          borderColor: colors.cardBorder
+        }]}>
+            <View style={styles.reminderModalHeader}>
+              <Text style={[styles.reminderModalTitle, {
+              color: colors.textPrimary
+            }]}>Follow-up Reminder</Text>
+              <TouchableOpacity onPress={() => setIsReminderModalVisible(false)} accessibilityRole="button" accessibilityLabel="Close reminder modal">
+                <IconSymbol name="xmark" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.reminderInputLabel, {
+            color: colors.textSecondary
+          }]}>Optional Note (max 200 chars)</Text>
+            <TextInput style={[styles.reminderNoteInput, {
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+            color: colors.textPrimary
+          }]} placeholder="e.g. Send pitch deck & schedule intro call" placeholderTextColor={colors.textMuted} value={draftReminderNote} onChangeText={val => setDraftReminderNote(val.slice(0, 200))} maxLength={200} />
+
+            <Text style={[styles.reminderInputLabel, {
+            color: colors.textSecondary,
+            marginTop: 14
+          }]}>Quick Schedule</Text>
+            <View style={styles.quickPresetsRow}>
+              <TouchableOpacity style={[styles.quickPresetBtn, {
+              backgroundColor: colors.surface,
+              borderColor: colors.border
+            }]} disabled={reminderSaving} onPress={() => scheduleWithDate(reminderService.computeQuickReminderDate('tomorrow_9am'))}>
+                <Text style={[styles.quickPresetText, {
+                color: colors.textPrimary
+              }]}>Tomorrow 9am</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.quickPresetBtn, {
+              backgroundColor: colors.surface,
+              borderColor: colors.border
+            }]} disabled={reminderSaving} onPress={() => scheduleWithDate(reminderService.computeQuickReminderDate('in_3_days'))}>
+                <Text style={[styles.quickPresetText, {
+                color: colors.textPrimary
+              }]}>In 3 days</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.quickPresetBtn, {
+              backgroundColor: colors.surface,
+              borderColor: colors.border
+            }]} disabled={reminderSaving} onPress={() => scheduleWithDate(reminderService.computeQuickReminderDate('next_week'))}>
+                <Text style={[styles.quickPresetText, {
+                color: colors.textPrimary
+              }]}>Next week</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.reminderInputLabel, {
+            color: colors.textSecondary,
+            marginTop: 16
+          }]}>Custom Date & Time</Text>
+
+            {Platform.OS === 'ios' ? <View style={styles.iosPickerWrap}>
+                <DateTimePicker value={customDate} mode="datetime" display="spinner" minimumDate={new Date()} onChange={handleCustomPickerChange} themeVariant={isDark ? 'dark' : 'light'} />
+              </View> : <TouchableOpacity style={[styles.customDateBtn, {
+            backgroundColor: colors.surface,
+            borderColor: colors.border
+          }]} onPress={() => setAndroidPickerStep('date')}>
+                <IconSymbol name="calendar" size={16} color={Palette.primary} />
+                <Text style={[styles.quickPresetText, {
+              color: colors.textPrimary
+            }]}>
+                  {customDateSelected ? reminderService.formatReminderDate(customDate) : 'Pick custom date & time'}
+                </Text>
+              </TouchableOpacity>}
+
+            {Platform.OS === 'android' && androidPickerStep ? <DateTimePicker value={customDate} mode={androidPickerStep} is24Hour={false} minimumDate={androidPickerStep === 'date' ? new Date() : undefined} onChange={handleCustomPickerChange} /> : null}
+
+            {(Platform.OS === 'ios' || customDateSelected) ? <View style={{
+            marginTop: 14
+          }}>
+                <PrimaryButton title={reminderSaving ? 'Scheduling...' : 'Save Custom Reminder'} disabled={reminderSaving} onPress={() => scheduleWithDate(customDate)} />
+              </View> : null}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>;
 }
 const styles = StyleSheet.create({
@@ -803,5 +1105,176 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     marginTop: 32,
     gap: 12
+  },
+  cardImageWrapper: {
+    width: '100%',
+    marginTop: 16,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    overflow: 'hidden',
+    padding: 10
+  },
+  cardThumbnail: {
+    width: '100%',
+    height: 150,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: '#111111'
+  },
+  cardImageActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10
+  },
+  cardImageActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.sm,
+    borderWidth: 1
+  },
+  cardImageActionText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '600'
+  },
+  imageModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.95)',
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  imageModalCloseBtn: {
+    position: 'absolute',
+    top: 48,
+    right: 20,
+    zIndex: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  imageModalZoomContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16
+  },
+  imageModalFull: {
+    width: Dimensions.get('window').width - 24,
+    height: Dimensions.get('window').height * 0.78
+  },
+  reminderCard: {
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    padding: 14
+  },
+  reminderCardTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between'
+  },
+  reminderInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1
+  },
+  reminderTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap'
+  },
+  reminderNoteText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 13,
+    marginTop: 4
+  },
+  reminderActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12
+  },
+  setReminderRow: {
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  reminderModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'flex-end'
+  },
+  reminderModalCard: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: 1,
+    padding: 20,
+    paddingBottom: 32
+  },
+  reminderModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14
+  },
+  reminderModalTitle: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 18,
+    fontWeight: '700'
+  },
+  reminderInputLabel: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 8
+  },
+  reminderNoteInput: {
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 14
+  },
+  quickPresetsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8
+  },
+  quickPresetBtn: {
+    flexGrow: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    alignItems: 'center'
+  },
+  quickPresetText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 13,
+    fontWeight: '600'
+  },
+  customDateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1
+  },
+  iosPickerWrap: {
+    alignItems: 'center'
   }
 });
