@@ -55,9 +55,24 @@
       ],
       "expo-secure-store",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow QuickBiz to use the camera to scan business cards and QR codes.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Allow QuickBiz to save and view scanned contacts in your address book."
+        }
+      ],
+      [
         "expo-image-picker",
         {
-          "photosPermission": "QuickBiz accesses your photo library to select business card images for on-device text recognition."
+          "photosPermission": "QuickBiz accesses your photo library to select business card images for on-device text recognition.",
+          "cameraPermission": "Allow QuickBiz to take photos of business cards.",
+          "microphonePermission": false
         }
       ],
       [
