@@ -7,17 +7,30 @@ import {
   deleteAccount,
   forgotPassword,
   resetPassword,
+  getProfileCard,
+  updateProfileCard,
 } from '../controllers/auth.controller';
 import {
   validateRegister,
   validateLogin,
   validateForgotPassword,
   validateResetPassword,
+  validateProfileCard,
 } from '../middleware/validation.middleware';
 import { authMiddleware } from '../middleware/auth.middleware';
 
 const router = Router();
 
+const profileCardLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  message: {
+    success: false,
+    message: 'Too many profile card requests. Please try again later.',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 const passwordResetLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -39,6 +52,8 @@ router.post('/register', validateRegister, register);
 router.post('/login', validateLogin, login);
 router.post('/forgot-password', passwordResetLimiter, validateForgotPassword, forgotPassword);
 router.post('/reset-password', passwordResetLimiter, validateResetPassword, resetPassword);
+router.get('/profile-card', profileCardLimiter, authMiddleware as any, getProfileCard as any);
+router.put('/profile-card', profileCardLimiter, authMiddleware as any, validateProfileCard, updateProfileCard as any);
 router.delete('/account', authMiddleware as any, deleteAccount as any);
 
 export default router;

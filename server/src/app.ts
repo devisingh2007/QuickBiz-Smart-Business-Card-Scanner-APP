@@ -50,6 +50,7 @@ app.use(express.urlencoded({ limit: '10mb', extended: true }));
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 20, // Limit each IP to 20 auth requests per windowMs
+  skip: (req: Request) => req.path === '/profile-card',
   message: {
     success: false,
     message: 'Too many authentication attempts. Please try again after 15 minutes.',

@@ -10,6 +10,7 @@ import { SunsetStripe, } from '@/components/ui/SunsetStripe';
 import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { apiService, } from '@/services/api.service';
 import { contactStore, } from '@/services/contact.store';
+import { myCardStore, } from '@/services/my-card.store';
 export default function AuthScreen() {
   const router = useRouter();
   const {
@@ -52,10 +53,12 @@ export default function AuthScreen() {
       if (isLogin) {
         await apiService.login(email.trim(), password);
         await contactStore.handleLoginSync();
+        await myCardStore.syncWithCloud();
         router.replace('/permissions');
       } else {
         await apiService.register(name.trim(), email.trim(), password);
         await contactStore.handleLoginSync();
+        await myCardStore.syncWithCloud();
         Alert.alert('Account Created', 'Your QuickBiz account has been successfully created!');
         router.replace('/permissions');
       }

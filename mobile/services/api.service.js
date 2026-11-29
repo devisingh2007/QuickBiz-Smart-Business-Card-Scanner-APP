@@ -25,9 +25,11 @@ class ApiService {
   token = null;
   user = null;
   initialized = false;
-  onLogoutCallback = null;
+  onLogoutCallbacks = new Set();
   registerOnLogout(callback) {
-    this.onLogoutCallback = callback;
+    if (typeof callback === 'function') {
+      this.onLogoutCallbacks.add(callback);
+    }
   }
 
   // Restore session from SecureStore (native) or AsyncStorage (web)
@@ -56,11 +58,13 @@ class ApiService {
   async setSession(token, user) {
     this.token = token;
     this.user = user;
-    if (!token && !user && this.onLogoutCallback) {
-      try {
-        await this.onLogoutCallback();
-      } catch (err) {
-        console.warn('Logout cleanup failed:', err);
+    if (!token && !user && this.onLogoutCallbacks.size > 0) {
+      for (const callback of this.onLogoutCallbacks) {
+        try {
+          await callback();
+        } catch (err) {
+          console.warn('Logout cleanup failed:', err);
+        }
       }
     }
     try {
@@ -287,6 +291,21 @@ class ApiService {
       method: 'DELETE',
       headers: this.getHeaders()
     });
+  }
+  async getProfileCard() {
+    const data = await this.request(`${BASE_URL}/auth/profile-card`, {
+      method: 'GET',
+      headers: this.getHeaders()
+    });
+    return data.profileCard || null;
+  }
+  async updateProfileCard(profileCard) {
+    const data = await this.request(`${BASE_URL}/auth/profile-card`, {
+      method: 'PUT',
+      headers: this.getHeaders(),
+      body: JSON.stringify(profileCard)
+    });
+    return data.profileCard || null;
   }
 }
 export const apiService = new ApiService();

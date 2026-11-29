@@ -110,3 +110,48 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
     });
   }
 };
+
+export const getProfileCard = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ success: false, message: 'Unauthorized' });
+      return;
+    }
+
+    const profileCard = await AuthService.getProfileCard(userId);
+    res.status(200).json({
+      success: true,
+      profileCard,
+    });
+  } catch (error: any) {
+    const statusCode = error.statusCode || 500;
+    res.status(statusCode).json({
+      success: false,
+      message: error.message || 'Internal Server Error',
+    });
+  }
+};
+
+export const updateProfileCard = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ success: false, message: 'Unauthorized' });
+      return;
+    }
+
+    const profileCard = await AuthService.updateProfileCard(userId, req.body);
+    res.status(200).json({
+      success: true,
+      message: 'Digital profile card saved.',
+      profileCard,
+    });
+  } catch (error: any) {
+    const statusCode = error.statusCode || 500;
+    res.status(statusCode).json({
+      success: false,
+      message: error.message || 'Internal Server Error',
+    });
+  }
+};

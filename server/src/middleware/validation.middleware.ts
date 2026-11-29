@@ -1,6 +1,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
+import { validateProfileCardPayloadData } from '../services/profile-card.core';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Allows standard phone numbers with optional + prefix, digits, spaces, hyphens, parentheses, dots
@@ -322,5 +323,14 @@ export const validateBulkDeletePayload = (req: Request, res: Response, next: Nex
     }
   }
 
+  next();
+};
+
+export const validateProfileCard = (req: Request, res: Response, next: NextFunction): void => {
+  const errMsg = validateProfileCardPayloadData(req.body);
+  if (errMsg) {
+    res.status(400).json({ success: false, message: errMsg });
+    return;
+  }
   next();
 };

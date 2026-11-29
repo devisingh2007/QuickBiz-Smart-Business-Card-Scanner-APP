@@ -5,9 +5,25 @@ import { Contact } from '../models/contact.model';
 import { PasswordReset } from '../models/password-reset.model';
 import { MailService } from './mail.service';
 import { createPasswordResetService } from './password-reset.core';
+import { createProfileCardService } from './profile-card.core';
+import { normalizeEmail, normalizePhone, normalizeWebsite } from '../utils/normalize';
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
 
+const profileCardService = createProfileCardService({
+  findUserProfileCard: (userId: string) => User.findById(userId).select('profileCard').lean(),
+  saveUserProfileCard: (userId: string, card) =>
+    User.findByIdAndUpdate(
+      userId,
+      { $set: { profileCard: card } },
+      { new: true, runValidators: true }
+    )
+      .select('profileCard')
+      .lean(),
+  normalizePhone,
+  normalizeEmail,
+  normalizeWebsite,
+});
 
 const passwordResetService = createPasswordResetService({
   findUserByEmail: (email: string) => User.findOne({ email }),
@@ -102,6 +118,13 @@ export class AuthService {
     return passwordResetService.resetPassword(email, code, newPassword);
   }
 
+  public static async getProfileCard(userId: string) {
+    return profileCardService.getProfileCard(userId);
+  }
+
+  public static async updateProfileCard(userId: string, body: unknown) {
+    return profileCardService.updateProfileCard(userId, body);
+  }
 
   public static async deleteAccount(userId: string): Promise<void> {
     // 1. Delete all contacts and reset tokens belonging to the user
