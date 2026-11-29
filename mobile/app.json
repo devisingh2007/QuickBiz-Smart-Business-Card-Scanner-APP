@@ -59,7 +59,15 @@
         {
           "photosPermission": "QuickBiz accesses your photo library to select business card images for on-device text recognition."
         }
-      ]
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#FA520F",
+          "defaultChannel": "follow-ups"
+        }
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": false,
