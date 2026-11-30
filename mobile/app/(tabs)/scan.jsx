@@ -8,7 +8,9 @@ import { imageService, } from '@/services/image.service';
 import { ocrService, } from '@/services/ocr.service';
 import { parseQrPayload, } from '@/services/qr-parser.service';
 import { CameraView, useCameraPermissions, } from 'expo-camera';
+import { File, } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
+import { ImageManipulator, SaveFormat, } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter, } from 'expo-router';
 import React, { useCallback, useRef, useState, } from 'react';
@@ -19,6 +21,7 @@ export default function ScanScreen() {
   const insets = useSafeAreaInsets();
   const cameraRef = useRef(null);
   const qrScanLockRef = useRef(false);
+  const rotatedTempUrisRef = useRef([]);
   const {
     defaultCategory
   } = useDefaultCategory();
@@ -28,6 +31,7 @@ export default function ScanScreen() {
   const [qrPaused, setQrPaused] = useState(false);
   const [photoUri, setPhotoUri] = useState(null);
   const [flashOn, setFlashOn] = useState(false);
+  const [isRotating, setIsRotating] = useState(false);
   const isWebPlatform = Platform.OS === 'web';
   useFocusEffect(useCallback(() => {
     qrScanLockRef.current = false;
@@ -104,7 +108,45 @@ export default function ScanScreen() {
       }]);
     }
   };
+  const clearRotatedTempFiles = useCallback(() => {
+    const uris = rotatedTempUrisRef.current;
+    rotatedTempUrisRef.current = [];
+    for (const uri of uris) {
+      try {
+        const f = new File(uri);
+        if (f.exists) f.delete();
+      } catch {
+        // ignore temp cleanup failure
+      }
+    }
+  }, []);
+  const handleRotatePhoto = async () => {
+    if (!photoUri || isRotating) return;
+    setIsRotating(true);
+    let ref = null;
+    try {
+      ref = await ImageManipulator.manipulate(photoUri).rotate(90).renderAsync();
+      const saved = await ref.saveAsync({
+        compress: 0.92,
+        format: SaveFormat.JPEG
+      });
+      if (saved?.uri) {
+        if (saved.uri !== photoUri) {
+          rotatedTempUrisRef.current.push(saved.uri);
+        }
+        setPhotoUri(saved.uri);
+      }
+    } catch {
+      Alert.alert('Rotate Failed', 'Could not rotate this image. You can still extract details directly.');
+    } finally {
+      try {
+        if (ref && typeof ref.release === 'function') ref.release();
+      } catch {}
+      setIsRotating(false);
+    }
+  };
   const handleRetake = () => {
+    clearRotatedTempFiles();
     setPhotoUri(null);
     setScanState('scan');
   };
@@ -182,6 +224,7 @@ export default function ScanScreen() {
         }
       }
       const category = (await getDefaultCategory()) || defaultCategory;
+      clearRotatedTempFiles();
       router.push({
         pathname: '/review',
         params: {
@@ -193,6 +236,7 @@ export default function ScanScreen() {
           emailsJson: JSON.stringify(parsedData.emails || []),
           websitesJson: JSON.stringify(parsedData.websites || []),
           extractionQualityScore: String(parsedData.extractionQualityScore || 0),
+          source: 'ocr',
           category,
           ...(cardImageUri ? {
             cardImageUri
@@ -453,7 +497,10 @@ export default function ScanScreen() {
 
       <View style={styles.previewControls}>
         <DarkButton title="Retake" onPress={handleRetake} style={styles.previewBtn} />
-        <PrimaryButton title="Extract Details" onPress={handleUsePhoto} style={styles.previewBtn} icon={<IconSymbol name="checkmark.circle.fill" size={16} color="#FFFFFF" />} />
+        <TouchableOpacity onPress={handleRotatePhoto} disabled={isRotating} activeOpacity={0.75} style={styles.rotateIconBtn} accessibilityRole="button" accessibilityLabel="Rotate photo 90 degrees">
+          {isRotating ? <ActivityIndicator size="small" color="#FFFFFF" /> : <IconSymbol name="arrow.clockwise" size={20} color="#FFFFFF" />}
+        </TouchableOpacity>
+        <PrimaryButton title="Extract Details" onPress={handleUsePhoto} style={styles.previewPrimaryBtn} icon={<IconSymbol name="checkmark.circle.fill" size={16} color="#FFFFFF" />} />
       </View>
     </View>}
 
@@ -471,7 +518,7 @@ export default function ScanScreen() {
         <View style={styles.ocrSteps}>
           <View style={styles.ocrStepRow}>
             <IconSymbol name="checkmark.circle.fill" size={15} color="#FA520F" />
-            <Text style={styles.ocrStepText}>Reading layout geometry</Text>
+            <Text style={styles.ocrStepText}>Normalizing image &amp; layout geometry</Text>
           </View>
           <View style={styles.ocrStepRow}>
             <IconSymbol name="checkmark.circle.fill" size={15} color="#FA520F" />
@@ -803,10 +850,24 @@ const styles = StyleSheet.create({
   },
   previewControls: {
     flexDirection: 'row',
-    gap: Spacing.md
+    alignItems: 'center',
+    gap: Spacing.sm
   },
   previewBtn: {
-    flex: 1
+    flex: 0.9
+  },
+  rotateIconBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: BorderRadius.md,
+    backgroundColor: '#252431',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  previewPrimaryBtn: {
+    flex: 1.4
   },
   ocrContainer: {
     flex: 1,
