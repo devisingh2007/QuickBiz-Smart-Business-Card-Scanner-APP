@@ -6,6 +6,16 @@ const { toVCard, toCsv } = require('../mobile/services/export.service');
 const { suggestCategory } = require('../mobile/utils/suggest-category');
 const { parseQrPayload } = require('../mobile/services/qr-parser.service');
 const {
+  parseOcrResult,
+  preprocessOcrLines,
+  sortLinesByReadingOrder
+} = require('../mobile/services/contact-parser.service');
+const {
+  computeTargetLongSideResize,
+  createOcrProcessor,
+  extractRecognitionLines
+} = require('../mobile/services/ocr.core');
+const {
   computeQuickReminderDate,
   isReminderOverdue,
   isValidFutureReminder,
@@ -1121,4 +1131,168 @@ test('Analytics suite processes 1,000 contacts in well under 100 ms', () => {
   assert.equal(ev.length, 5);
   assert.ok(st.best >= 1);
   assert.ok(elapsedMs < 100, `Expected <100ms for 1000 contacts, took ${elapsedMs.toFixed(2)}ms`);
+});
+
+test('preprocessOcrLines preserves https:// scheme and repairs obfuscated emails/phones', () => {
+  const repaired = preprocessOcrLines([
+    { text: 'https://agency.digital' },
+    { text: 'http : // example . co . uk' },
+    { text: 'alice . smith [at] nexus - labs . co . uk' },
+    { text: 'Tel: +1 (4l5) 555-O198; Direct: +1 415 555 010I' }
+  ]).map(l => l.text);
+
+  assert.equal(repaired[0], 'https://agency.digital');
+  assert.equal(repaired[1], 'http://example.co.uk');
+  assert.equal(repaired[2], 'alice.smith@nexus-labs.co.uk');
+  assert.equal(repaired[3], 'Tel: +1 (415) 555-0198; Direct: +1 415 555 0101');
+});
+
+test('parseOcrResult does not drop domains starting with dr/mr/ms/er/prof/adv and handles uppercase emails', () => {
+  const parsed = parseOcrResult({
+    lines: [
+      { text: 'Microsoft Corporation', boundingBox: { x: 40, y: 40, width: 300, height: 32 } },
+      { text: 'Sarah Jenkins', boundingBox: { x: 40, y: 90, width: 220, height: 36 } },
+      { text: 'Principal Cloud Architect', boundingBox: { x: 40, y: 135, width: 280, height: 22 } },
+      { text: 'Sarah.Jenkins@Microsoft.com', boundingBox: { x: 40, y: 185, width: 280, height: 18 } },
+      { text: 'microsoft.com', boundingBox: { x: 40, y: 215, width: 160, height: 18 } },
+      { text: 'dropbox.com', boundingBox: { x: 40, y: 240, width: 160, height: 18 } },
+      { text: 'ericsson.com', boundingBox: { x: 40, y: 265, width: 160, height: 18 } }
+    ]
+  });
+
+  const webValues = parsed.websites.map(w => w.value);
+  assert.ok(webValues.includes('microsoft.com'));
+  assert.ok(webValues.includes('dropbox.com'));
+  assert.ok(webValues.includes('ericsson.com'));
+  assert.deepEqual(parsed.emails.map(e => e.value), ['sarah.jenkins@microsoft.com']);
+});
+
+test('parseOcrResult handles 4K scale-invariant row clustering and relative font heights', () => {
+  // All boundingBoxes at 4K camera scale (~5x benchmark coords): row offset 25px within same visual row, heights 80-190px
+  const scaledLines = [
+    { text: 'AETHER', boundingBox: { x: 200, y: 180, width: 900, height: 140 } },
+    { text: '0199', boundingBox: { x: 2200, y: 925, width: 300, height: 75 } },
+    { text: 'Tel: +1 415 555', boundingBox: { x: 1400, y: 900, width: 780, height: 75 } },
+    { text: 'José García-López', boundingBox: { x: 200, y: 440, width: 1200, height: 185 } },
+    { text: 'Your Trusted Growth Partner', boundingBox: { x: 200, y: 310, width: 1100, height: 70 } },
+    { text: 'Staff Software Engineer', boundingBox: { x: 200, y: 650, width: 1050, height: 95 } },
+    { text: 'jose@aether.design', boundingBox: { x: 1400, y: 1050, width: 950, height: 75 } },
+    { text: 'https://aether.design', boundingBox: { x: 1400, y: 1160, width: 980, height: 75 } }
+  ];
+
+  const ordered = sortLinesByReadingOrder(scaledLines);
+  // Expect left-to-right alignment on visual row around y=900 before y=1050
+  assert.equal(ordered.find(l => l.text.startsWith('Tel:')).boundingBox.x, 1400);
+
+  const parsed = parseOcrResult({ lines: scaledLines });
+  assert.equal(parsed.name, 'José García-López');
+  assert.equal(parsed.designation, 'Staff Software Engineer');
+  assert.equal(parsed.company, 'AETHER');
+  assert.deepEqual(parsed.websites.map(w => w.value), ['aether.design']);
+});
+
+test('parseOcrResult guards geographic company names, extracts semicolon phones, and rejects fake numeric IDs', () => {
+  const parsed = parseOcrResult({
+    lines: [
+      { text: 'Park Square Ventures', boundingBox: { x: 40, y: 40, width: 280, height: 26 } },
+      { text: 'Müller René', boundingBox: { x: 40, y: 90, width: 180, height: 32 } },
+      { text: 'Managing Partner', boundingBox: { x: 40, y: 130, width: 190, height: 18 } },
+      { text: 'Mob: +49 171 5551234; Fax: +49 30 5559876', boundingBox: { x: 40, y: 180, width: 340, height: 16 } },
+      { text: '2026-11-29', boundingBox: { x: 40, y: 205, width: 100, height: 14 } },
+      { text: 'GSTIN 29123456789', boundingBox: { x: 40, y: 225, width: 160, height: 14 } },
+      { text: 'rene@parksquare.de', boundingBox: { x: 40, y: 250, width: 190, height: 15 } },
+      { text: 'Address: Friedrichstrasse 123, 10117 Berlin, Germany', boundingBox: { x: 40, y: 290, width: 360, height: 14 } }
+    ]
+  });
+
+  assert.equal(parsed.company, 'Park Square Ventures');
+  assert.equal(parsed.name, 'Müller René');
+  assert.equal(parsed.designation, 'Managing Partner');
+  assert.equal(parsed.phones.length, 2);
+  assert.deepEqual(parsed.phones.map(p => p.value), ['+491715551234', '+49305559876']);
+  assert.equal(parsed.phones[1].type, 'fax');
+  assert.equal(parsed.officeAddress, 'Friedrichstrasse 123, 10117 Berlin, Germany');
+});
+
+test('ocr.core normalizes sizes, strips empty {} Android boundingBoxes, retries rotated cards, and cleans temp files', async () => {
+  assert.deepEqual(computeTargetLongSideResize(4000, 3000), { width: 1600 });
+  assert.deepEqual(computeTargetLongSideResize(300, 600), { height: 1000 });
+  assert.equal(computeTargetLongSideResize(1280, 800), null);
+
+  const lines = extractRecognitionLines({
+    text: 'Hello\nWorld',
+    blocks: [
+      {
+        text: 'Hello\nWorld',
+        boundingBox: { x: 10, y: 20, width: 200, height: 60 },
+        lines: [
+          { text: 'Hello', boundingBox: {} }, // Android emptyMap fallback test
+          { text: 'World', boundingBox: { x: 10, y: 50, width: 180, height: 22 } }
+        ]
+      }
+    ]
+  });
+  assert.deepEqual(lines[0].boundingBox, { x: 10, y: 20, width: 200, height: 60 });
+  assert.deepEqual(lines[1].boundingBox, { x: 10, y: 50, width: 180, height: 22 });
+
+  const deletedTemps = [];
+  const rotatedCalls = [];
+  const processCardImage = createOcrProcessor({
+    getPlatformOs: () => 'android',
+    isNativeAvailable: () => true,
+    prepareNormalizedImage: async uri => ({ uri: `${uri}.norm.jpg`, isTemp: true, modified: true }),
+    rotateImage: async (uri, deg) => {
+      rotatedCalls.push(deg);
+      return { uri: `${uri}.rot${deg}.jpg`, isTemp: true };
+    },
+    recognizeText: async uri => {
+      if (uri.endsWith('.norm.jpg')) {
+        // Sideways fragmented vertical characters trigger auto-rotation recovery
+        return {
+          text: 'J\na\nn',
+          blocks: [
+            {
+              text: 'J\na\nn',
+              boundingBox: { x: 10, y: 10, width: 20, height: 90 },
+              lines: [
+                { text: 'J', boundingBox: { x: 10, y: 10, width: 15, height: 30 } },
+                { text: 'a', boundingBox: { x: 10, y: 40, width: 15, height: 30 } },
+                { text: 'n', boundingBox: { x: 10, y: 70, width: 15, height: 30 } }
+              ]
+            }
+          ]
+        };
+      }
+      if (uri.includes('.rot90.jpg')) {
+        return {
+          text: 'Jane Doe\nFounder\njane@acme.io\n+1 415 555 0199',
+          blocks: [
+            {
+              text: 'Jane Doe',
+              boundingBox: { x: 20, y: 20, width: 180, height: 34 },
+              lines: [
+                { text: 'Jane Doe', boundingBox: { x: 20, y: 20, width: 180, height: 34 } },
+                { text: 'Founder', boundingBox: { x: 20, y: 60, width: 120, height: 20 } },
+                { text: 'jane@acme.io', boundingBox: { x: 20, y: 90, width: 160, height: 18 } },
+                { text: '+1 415 555 0199', boundingBox: { x: 20, y: 115, width: 180, height: 18 } }
+              ]
+            }
+          ]
+        };
+      }
+      return { text: '', blocks: [] };
+    },
+    cleanupTempFile: async uri => {
+      deletedTemps.push(uri);
+    }
+  });
+
+  const out = await processCardImage('file:///card.jpg');
+  assert.equal(out.parsedData.name, 'Jane Doe');
+  assert.equal(out.parsedData.emails[0].value, 'jane@acme.io');
+  assert.equal(out.meta.orientationDegrees, 90);
+  assert.equal(out.meta.preprocessed, true);
+  assert.deepEqual(rotatedCalls, [90]); // stops early once 90 deg finds rich contact
+  assert.ok(deletedTemps.includes('file:///card.jpg.norm.jpg'));
+  assert.ok(deletedTemps.includes('file:///card.jpg.norm.jpg.rot90.jpg'));
 });
