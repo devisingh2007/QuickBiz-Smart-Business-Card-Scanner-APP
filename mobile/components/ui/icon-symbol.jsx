@@ -76,7 +76,8 @@ const MAPPING = {
   'person.text.rectangle': 'badge',
   'chart.bar.fill': 'bar-chart',
   'chart.line.uptrend.xyaxis': 'insights',
-  'arrow.clockwise': 'rotate-right'
+  'arrow.clockwise': 'rotate-right',
+  'crop': 'crop'
 };
 
 /**
