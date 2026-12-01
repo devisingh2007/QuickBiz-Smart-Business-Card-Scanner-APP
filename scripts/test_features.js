@@ -16,6 +16,17 @@ const {
   extractRecognitionLines
 } = require('../mobile/services/ocr.core');
 const {
+  decodePngToLuminance,
+  evaluateSharpnessFromLuma
+} = require('../mobile/services/image-quality.core');
+const {
+  computeContainLayout,
+  createDefaultCropBox,
+  resizeCropBoxCorner,
+  computeImageCropRect
+} = require('../mobile/utils/crop-math');
+const pako = require('../mobile/node_modules/pako');
+const {
   computeQuickReminderDate,
   isReminderOverdue,
   isValidFutureReminder,
@@ -1295,4 +1306,108 @@ test('ocr.core normalizes sizes, strips empty {} Android boundingBoxes, retries 
   assert.deepEqual(rotatedCalls, [90]); // stops early once 90 deg finds rich contact
   assert.ok(deletedTemps.includes('file:///card.jpg.norm.jpg'));
   assert.ok(deletedTemps.includes('file:///card.jpg.norm.jpg.rot90.jpg'));
+});
+
+test('image-quality.core decodes PNG scanlines and distinguishes sharp, minimalist, blurry, and dark cards', () => {
+  const buildRgbPng = (width, height, pixelFn) => {
+    const raw = new Uint8Array(height * (1 + width * 3));
+    for (let y = 0; y < height; y += 1) {
+      const rowOffset = y * (1 + width * 3);
+      raw[rowOffset] = y % 2 === 0 ? 0 : 1; // exercise both PNG filter 0 (None) and 1 (Sub)
+      for (let x = 0; x < width; x += 1) {
+        const [r, g, b] = pixelFn(x, y);
+        if (raw[rowOffset] === 0) {
+          raw[rowOffset + 1 + x * 3] = r;
+          raw[rowOffset + 1 + x * 3 + 1] = g;
+          raw[rowOffset + 1 + x * 3 + 2] = b;
+        } else {
+          const [pr, pg, pb] = x > 0 ? pixelFn(x - 1, y) : [0, 0, 0];
+          raw[rowOffset + 1 + x * 3] = (r - pr) & 0xff;
+          raw[rowOffset + 1 + x * 3 + 1] = (g - pg) & 0xff;
+          raw[rowOffset + 1 + x * 3 + 2] = (b - pb) & 0xff;
+        }
+      }
+    }
+
+    const compressed = pako.deflate(raw);
+    const chunk = (type, data) => {
+      const buf = new Uint8Array(12 + data.length);
+      const view = new DataView(buf.buffer);
+      view.setUint32(0, data.length, false);
+      for (let i = 0; i < 4; i += 1) buf[4 + i] = type.charCodeAt(i);
+      buf.set(data, 8);
+      return buf;
+    };
+
+    const ihdr = new Uint8Array(13);
+    const ihdrView = new DataView(ihdr.buffer);
+    ihdrView.setUint32(0, width, false);
+    ihdrView.setUint32(4, height, false);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // RGB
+    const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const c1 = chunk('IHDR', ihdr);
+    const c2 = chunk('IDAT', compressed);
+    const c3 = chunk('IEND', new Uint8Array(0));
+    const full = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+    full.set(sig, 0);
+    full.set(c1, sig.length);
+    full.set(c2, sig.length + c1.length);
+    full.set(c3, sig.length + c1.length + c2.length);
+    return full;
+  };
+
+  const w = 160;
+  const h = 100;
+  // Minimalist white card with crisp text stripe in middle
+  const sharpPng = buildRgbPng(w, h, (x, y) => {
+    const inText = y >= 40 && y <= 46 && x >= 30 && x <= 120 && x % 4 < 2;
+    return inText ? [20, 20, 20] : [245, 245, 245];
+  });
+  const sharpDecoded = decodePngToLuminance(sharpPng, data => pako.inflate(data));
+  const sharpRes = evaluateSharpnessFromLuma(sharpDecoded.luma, sharpDecoded.width, sharpDecoded.height);
+  assert.equal(sharpRes.status, 'sharp');
+  assert.equal(sharpRes.severity, 'none');
+
+  // Heavily blurred / smooth gradient image
+  const blurPng = buildRgbPng(w, h, (x, y) => {
+    const val = Math.round(215 + Math.sin(x / 18) * 8 + Math.cos(y / 14) * 6);
+    return [val, val, val];
+  });
+  const blurDecoded = decodePngToLuminance(blurPng, data => pako.inflate(data));
+  const blurRes = evaluateSharpnessFromLuma(blurDecoded.luma, blurDecoded.width, blurDecoded.height);
+  assert.equal(blurRes.status, 'blurry');
+  assert.equal(blurRes.severity, 'high');
+
+  // Pitch-dark frame
+  const darkPng = buildRgbPng(w, h, () => [12, 12, 12]);
+  const darkDecoded = decodePngToLuminance(darkPng, data => pako.inflate(data));
+  const darkRes = evaluateSharpnessFromLuma(darkDecoded.luma, darkDecoded.width, darkDecoded.height);
+  assert.equal(darkRes.status, 'dark');
+});
+
+test('crop-math maps contain-scaled crop boxes accurately back to image pixel bounds', () => {
+  const layout = computeContainLayout(400, 600, 2000, 1000);
+  assert.equal(layout.scale, 0.2);
+  assert.equal(layout.renderedW, 400);
+  assert.equal(layout.renderedH, 200);
+  assert.equal(layout.offsetX, 0);
+  assert.equal(layout.offsetY, 200);
+
+  const defBox = createDefaultCropBox(layout);
+  assert.ok(defBox.x >= 0 && defBox.y >= 200);
+  assert.ok(defBox.x + defBox.width <= 400 && defBox.y + defBox.height <= 400);
+
+  // Drag top-left corner past top bounds -> must clamp strictly to layout.offsetY (200)
+  const clamped = resizeCropBoxCorner(defBox, 'tl', -100, -500, layout);
+  assert.equal(clamped.x, 0);
+  assert.equal(clamped.y, 200);
+
+  const pixelRect = computeImageCropRect(
+    { x: 40, y: 240, width: 320, height: 120 },
+    layout,
+    2000,
+    1000
+  );
+  assert.deepEqual(pixelRect, { originX: 200, originY: 200, width: 1600, height: 600 });
 });
