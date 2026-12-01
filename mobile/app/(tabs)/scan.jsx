@@ -1,19 +1,23 @@
+import { PreviewCropOverlay, } from '@/components/PreviewCropOverlay';
 import { DarkButton, } from '@/components/ui/DarkButton';
 import { IconSymbol, } from '@/components/ui/icon-symbol';
 import { PrimaryButton, } from '@/components/ui/PrimaryButton';
 import { SunsetStripe, } from '@/components/ui/SunsetStripe';
 import { BorderRadius, Spacing, Typography, } from '@/constants/theme';
 import { getDefaultCategory, useDefaultCategory, } from '@/hooks/use-default-category';
+import { documentScannerService, isSmartScannerAvailable, } from '@/services/document-scanner.service';
+import { imageQualityService, } from '@/services/image-quality.service';
 import { imageService, } from '@/services/image.service';
 import { ocrService, } from '@/services/ocr.service';
 import { parseQrPayload, } from '@/services/qr-parser.service';
+import { computeContainLayout, computeImageCropRect, createDefaultCropBox, } from '@/utils/crop-math';
 import { CameraView, useCameraPermissions, } from 'expo-camera';
 import { File, } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import { ImageManipulator, SaveFormat, } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter, } from 'expo-router';
-import React, { useCallback, useRef, useState, } from 'react';
+import React, { useCallback, useEffect, useRef, useState, } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Platform, StatusBar, StyleSheet, Text, TouchableOpacity, View, } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets, } from 'react-native-safe-area-context';
 export default function ScanScreen() {
@@ -32,11 +36,55 @@ export default function ScanScreen() {
   const [photoUri, setPhotoUri] = useState(null);
   const [flashOn, setFlashOn] = useState(false);
   const [isRotating, setIsRotating] = useState(false);
+  const [isCropping, setIsCropping] = useState(false);
+  const [isApplyingCrop, setIsApplyingCrop] = useState(false);
+  const [previewLayoutSize, setPreviewLayoutSize] = useState(null);
+  const [previewImageSize, setPreviewImageSize] = useState(null);
+  const [cropBox, setCropBox] = useState(null);
+  const [imageQuality, setImageQuality] = useState(null);
+  const [checkingQuality, setCheckingQuality] = useState(false);
+  const smartScannerSupported = isSmartScannerAvailable();
   const isWebPlatform = Platform.OS === 'web';
   useFocusEffect(useCallback(() => {
     qrScanLockRef.current = false;
     setQrPaused(false);
   }, []));
+  useEffect(() => {
+    if (scanState !== 'preview' || !photoUri) {
+      setImageQuality(null);
+      setCheckingQuality(false);
+      setPreviewImageSize(null);
+      setIsCropping(false);
+      setCropBox(null);
+      return;
+    }
+
+    let cancelled = false;
+    setCheckingQuality(true);
+
+    if (Platform.OS !== 'web') {
+      Image.getSize(
+        photoUri,
+        (width, height) => {
+          if (!cancelled) setPreviewImageSize({ width, height });
+        },
+        () => {}
+      );
+    }
+
+    imageQualityService
+      .analyzeImageQuality(photoUri)
+      .then(result => {
+        if (!cancelled) setImageQuality(result);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingQuality(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [scanState, photoUri]);
   const handleEnterManually = async () => {
     const category = (await getDefaultCategory()) || defaultCategory;
     router.push({
@@ -63,15 +111,15 @@ export default function ScanScreen() {
       }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        allowsEditing: false,
-        quality: 1,
-        allowsMultipleSelection: false
+        allowsEditing: true,
+        quality: 1
       });
       if (result.canceled || !result.assets || result.assets.length === 0) {
         return;
       }
       const selectedUri = result.assets[0].uri;
       if (selectedUri) {
+        clearRotatedTempFiles();
         setPhotoUri(selectedUri);
         setScanState('preview');
       }
@@ -95,6 +143,7 @@ export default function ScanScreen() {
         skipProcessing: false
       });
       if (photo?.uri) {
+        clearRotatedTempFiles();
         setPhotoUri(photo.uri);
         setScanState('preview');
       }
@@ -145,8 +194,91 @@ export default function ScanScreen() {
       setIsRotating(false);
     }
   };
+  const handleSmartScan = async () => {
+    try {
+      const result = await documentScannerService.scanCard();
+      if (result.status === 'success' && result.uri) {
+        clearRotatedTempFiles();
+        setPhotoUri(result.uri);
+        setScanState('preview');
+      }
+    } catch (err) {
+      const code = err?.message || '';
+      const message =
+        code === 'SMART_SCAN_NATIVE_UNAVAILABLE'
+          ? 'Smart Auto-Crop requires a built QuickBiz APK/development build with Google Play Services.'
+          : 'Could not launch the Smart Edge Scanner. You can still use the standard shutter or Gallery crop.';
+      Alert.alert('Smart Scanner Unavailable', message);
+    }
+  };
+  const handleStartCrop = async () => {
+    if (!photoUri || !previewLayoutSize) return;
+    let imgSize = previewImageSize;
+    if (!imgSize) {
+      let tempRef = null;
+      try {
+        tempRef = await ImageManipulator.manipulate(photoUri).renderAsync();
+        imgSize = { width: tempRef.width, height: tempRef.height };
+        setPreviewImageSize(imgSize);
+      } catch {
+        Alert.alert('Crop Unavailable', 'Could not read photo dimensions for cropping.');
+        return;
+      } finally {
+        try {
+          if (tempRef && typeof tempRef.release === 'function') tempRef.release();
+        } catch {}
+      }
+    }
+    const layout = computeContainLayout(
+      previewLayoutSize.width,
+      previewLayoutSize.height,
+      imgSize.width,
+      imgSize.height
+    );
+    if (!layout) return;
+    setCropBox(createDefaultCropBox(layout));
+    setIsCropping(true);
+  };
+  const handleApplyCrop = async () => {
+    if (!photoUri || !cropBox || !previewLayoutSize || !previewImageSize || isApplyingCrop) return;
+    const layout = computeContainLayout(
+      previewLayoutSize.width,
+      previewLayoutSize.height,
+      previewImageSize.width,
+      previewImageSize.height
+    );
+    const cropRect = computeImageCropRect(cropBox, layout, previewImageSize.width, previewImageSize.height);
+    if (!cropRect) return;
+
+    setIsApplyingCrop(true);
+    let croppedRef = null;
+    try {
+      croppedRef = await ImageManipulator.manipulate(photoUri).crop(cropRect).renderAsync();
+      const saved = await croppedRef.saveAsync({
+        compress: 0.92,
+        format: SaveFormat.JPEG
+      });
+      if (saved?.uri) {
+        if (saved.uri !== photoUri) {
+          rotatedTempUrisRef.current.push(saved.uri);
+        }
+        setPhotoUri(saved.uri);
+      }
+      setIsCropping(false);
+      setCropBox(null);
+    } catch {
+      Alert.alert('Crop Failed', 'Could not crop this card image cleanly.');
+    } finally {
+      try {
+        if (croppedRef && typeof croppedRef.release === 'function') croppedRef.release();
+      } catch {}
+      setIsApplyingCrop(false);
+    }
+  };
   const handleRetake = () => {
     clearRotatedTempFiles();
+    setIsCropping(false);
+    setCropBox(null);
     setPhotoUri(null);
     setScanState('scan');
   };
@@ -209,7 +341,7 @@ export default function ScanScreen() {
       }
     });
   };
-  const handleUsePhoto = async () => {
+  const runOcrExtraction = async () => {
     if (!photoUri) return;
     setScanState('ocr');
     try {
@@ -280,12 +412,25 @@ export default function ScanScreen() {
         onPress: () => setScanState('preview')
       }, {
         text: 'Retake',
-        onPress: () => {
-          setPhotoUri(null);
-          setScanState('scan');
-        }
+        onPress: handleRetake
       }]);
     }
+  };
+  const handleUsePhoto = async () => {
+    if (!photoUri) return;
+    if (imageQuality?.status === 'blurry' && imageQuality?.severity === 'high') {
+      Alert.alert(
+        'Blurry Card Detected',
+        'This photo appears blurred and text extraction may miss details. Retake steadily, crop tighter, or extract anyway?',
+        [
+          { text: 'Retake', onPress: handleRetake },
+          { text: 'Crop Card', onPress: () => handleStartCrop() },
+          { text: 'Extract Anyway', onPress: () => runOcrExtraction() }
+        ]
+      );
+      return;
+    }
+    await runOcrExtraction();
   };
   const renderManualEntryLanding = (title, message) => <SafeAreaView style={[styles.container, {
     backgroundColor: '#11101C',
@@ -428,8 +573,12 @@ export default function ScanScreen() {
             </View>
           </View>
 
-          {/* Instructions below frame */}
+          {/* Instructions & Smart Auto-Crop below frame */}
           <View style={styles.instructionContainer}>
+            {scanMode === 'ocr' && smartScannerSupported ? <TouchableOpacity onPress={handleSmartScan} activeOpacity={0.8} style={styles.smartScanBtn} accessibilityRole="button" accessibilityLabel="Open Auto-Crop and Perspective Deskew Scanner">
+                <IconSymbol name="doc.text.viewfinder" size={15} color="#FA520F" />
+                <Text style={styles.smartScanBtnText}>Auto-Crop &amp; Deskew</Text>
+              </TouchableOpacity> : null}
             <Text style={styles.instructionTitle}>
               {scanMode === 'qr' ? 'Align QR code inside the square' : 'Place the business card inside the frame'}
             </Text>
@@ -482,26 +631,68 @@ export default function ScanScreen() {
     {scanState === 'preview' && <View style={[styles.previewContainer, {
       paddingBottom: Math.max(insets.bottom, 16)
     }]}>
-      <View style={styles.previewImageContainer}>
+      <View
+        style={styles.previewImageContainer}
+        onLayout={e => {
+          const { width, height } = e.nativeEvent.layout;
+          setPreviewLayoutSize({ width, height });
+        }}
+      >
         {photoUri && <Image source={{
           uri: photoUri
         }} style={styles.previewImage} resizeMode="contain" />}
+        {isCropping && cropBox ? <PreviewCropOverlay
+          containerSize={previewLayoutSize}
+          imageSize={previewImageSize}
+          cropBox={cropBox}
+          onCropBoxChange={setCropBox}
+        /> : null}
       </View>
 
+      {/* Quality Check Banner & Tool Bar */}
+      {!isCropping ? <>
+        {checkingQuality ? <View style={styles.qualityBannerNeutral}>
+            <ActivityIndicator size="small" color="#FA520F" />
+            <Text style={styles.qualityTextNeutral}>Checking image sharpness...</Text>
+          </View> : imageQuality?.status === 'blurry' || imageQuality?.status === 'dark' ? <View style={imageQuality.severity === 'high' ? styles.qualityBannerWarn : styles.qualityBannerSoft}>
+            <IconSymbol name="exclamationmark.triangle.fill" size={15} color={imageQuality.severity === 'high' ? '#FF8A65' : '#FFD54F'} />
+            <Text style={styles.qualityTextWarn}>{imageQuality.message}</Text>
+          </View> : imageQuality?.status === 'sharp' ? <View style={styles.qualityBannerGood}>
+            <IconSymbol name="checkmark.circle.fill" size={14} color="#4ADE80" />
+            <Text style={styles.qualityTextGood}>Sharpness &amp; lighting look good</Text>
+          </View> : null}
+
+        <View style={styles.previewToolRow}>
+          <TouchableOpacity onPress={handleRotatePhoto} disabled={isRotating} activeOpacity={0.75} style={styles.previewToolBtn} accessibilityRole="button" accessibilityLabel="Rotate photo 90 degrees">
+            {isRotating ? <ActivityIndicator size="small" color="#FFFFFF" /> : <IconSymbol name="arrow.clockwise" size={16} color="#FFFFFF" />}
+            <Text style={styles.previewToolBtnText}>Rotate 90°</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleStartCrop} activeOpacity={0.75} style={styles.previewToolBtn} accessibilityRole="button" accessibilityLabel="Crop card manually">
+            <IconSymbol name="crop" size={16} color="#FFFFFF" />
+            <Text style={styles.previewToolBtnText}>Crop Card</Text>
+          </TouchableOpacity>
+        </View>
+      </> : null}
+
       <View style={styles.previewInfo}>
-        <Text style={styles.previewTitle}>Review Card Photo</Text>
+        <Text style={styles.previewTitle}>{isCropping ? 'Drag Corners to Frame Card' : 'Review Card Photo'}</Text>
         <Text style={styles.previewSubtitle}>
-          Ensure contact information, name, and phone are sharp and clear before running on-device recognition.
+          {isCropping
+            ? 'Trim out background desk clutter so OCR reads only the business card.'
+            : 'Ensure contact information, name, and phone are sharp and clear before running on-device recognition.'}
         </Text>
       </View>
 
-      <View style={styles.previewControls}>
+      {isCropping ? <View style={styles.previewControls}>
+        <DarkButton title="Cancel" onPress={() => {
+          setIsCropping(false);
+          setCropBox(null);
+        }} style={styles.previewBtn} />
+        <PrimaryButton title={isApplyingCrop ? 'Cropping...' : 'Apply Crop'} onPress={handleApplyCrop} loading={isApplyingCrop} style={styles.previewPrimaryBtn} icon={<IconSymbol name="crop" size={16} color="#FFFFFF" />} />
+      </View> : <View style={styles.previewControls}>
         <DarkButton title="Retake" onPress={handleRetake} style={styles.previewBtn} />
-        <TouchableOpacity onPress={handleRotatePhoto} disabled={isRotating} activeOpacity={0.75} style={styles.rotateIconBtn} accessibilityRole="button" accessibilityLabel="Rotate photo 90 degrees">
-          {isRotating ? <ActivityIndicator size="small" color="#FFFFFF" /> : <IconSymbol name="arrow.clockwise" size={20} color="#FFFFFF" />}
-        </TouchableOpacity>
         <PrimaryButton title="Extract Details" onPress={handleUsePhoto} style={styles.previewPrimaryBtn} icon={<IconSymbol name="checkmark.circle.fill" size={16} color="#FFFFFF" />} />
-      </View>
+      </View>}
     </View>}
 
     {/* OCR Processing State */}
@@ -759,6 +950,24 @@ const styles = StyleSheet.create({
     color: '#D0D0D5',
     textAlign: 'center'
   },
+  smartScanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    marginBottom: 8,
+    borderRadius: BorderRadius.full,
+    backgroundColor: 'rgba(250, 82, 15, 0.16)',
+    borderWidth: 1,
+    borderColor: '#FA520F'
+  },
+  smartScanBtnText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF'
+  },
   bottomControlsBar: {
     backgroundColor: '#11101C',
     flexDirection: 'row',
@@ -854,20 +1063,97 @@ const styles = StyleSheet.create({
     gap: Spacing.sm
   },
   previewBtn: {
-    flex: 0.9
+    flex: 1
   },
-  rotateIconBtn: {
-    width: 48,
-    height: 48,
+  previewPrimaryBtn: {
+    flex: 1.3
+  },
+  previewToolRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+    marginBottom: Spacing.md
+  },
+  previewToolBtn: {
+    flex: 1,
+    height: 40,
     borderRadius: BorderRadius.md,
     backgroundColor: '#252431',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    gap: 6
   },
-  previewPrimaryBtn: {
-    flex: 1.4
+  previewToolBtnText: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#FFFFFF'
+  },
+  qualityBannerNeutral: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.md,
+    backgroundColor: '#252431',
+    marginBottom: Spacing.sm
+  },
+  qualityTextNeutral: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    color: '#D0D0D5'
+  },
+  qualityBannerGood: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: BorderRadius.md,
+    backgroundColor: 'rgba(74, 222, 128, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(74, 222, 128, 0.35)',
+    marginBottom: Spacing.sm
+  },
+  qualityTextGood: {
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#86EFAC'
+  },
+  qualityBannerSoft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.md,
+    backgroundColor: 'rgba(255, 213, 79, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 213, 79, 0.4)',
+    marginBottom: Spacing.sm
+  },
+  qualityBannerWarn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.md,
+    backgroundColor: 'rgba(255, 138, 101, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 138, 101, 0.5)',
+    marginBottom: Spacing.sm
+  },
+  qualityTextWarn: {
+    flex: 1,
+    fontFamily: Typography.fontFamily.sans,
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#FDE68A'
   },
   ocrContainer: {
     flex: 1,
