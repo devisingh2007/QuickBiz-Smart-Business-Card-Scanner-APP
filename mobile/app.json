@@ -82,7 +82,13 @@
           "defaultChannel": "follow-ups"
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "react-native-document-scanner-plugin",
+        {
+          "cameraPermission": "Allow QuickBiz to use the camera to automatically crop, deskew, and scan business cards."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": false,
